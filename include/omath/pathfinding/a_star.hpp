@@ -20,7 +20,7 @@ namespace omath::pathfinding
     private:
         [[nodiscard("You forgot to use reconstructed path")]]
         static std::vector<Vector3<float>>
-        reconstruct_final_path(const std::unordered_map<Vector3<float>, PathNode>& closed_list,
+        reconstruct_final_path(const std::unordered_map<Vector3<float>, PathNode>& node_data,
                                const Vector3<float>& current) noexcept;
     };
 } // namespace omath::pathfinding
