@@ -6,7 +6,6 @@
 #include <optional>
 #include <queue>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace
 {
@@ -29,10 +28,11 @@ namespace omath::pathfinding
     {
         std::optional<Vector3<float>> came_from;
         float g_cost = 0.f;
+        bool closed = false;
     };
 
     std::vector<Vector3<float>>
-    Astar::reconstruct_final_path(const std::unordered_map<Vector3<float>, PathNode>& closed_list,
+    Astar::reconstruct_final_path(const std::unordered_map<Vector3<float>, PathNode>& node_data,
                                   const Vector3<float>& current) noexcept
     {
         std::vector<Vector3<float>> path;
@@ -42,9 +42,9 @@ namespace omath::pathfinding
         {
             path.push_back(*current_opt);
 
-            auto it = closed_list.find(*current_opt);
+            auto it = node_data.find(*current_opt);
 
-            if (it == closed_list.end())
+            if (it == node_data.end())
                 break;
 
             current_opt = it->second.came_from;
@@ -57,7 +57,6 @@ namespace omath::pathfinding
     std::vector<Vector3<float>> Astar::find_path(const Vector3<float>& start, const Vector3<float>& end,
                                                  const NavigationMesh& nav_mesh) noexcept
     {
-        std::unordered_map<Vector3<float>, PathNode> closed_list;
         std::unordered_map<Vector3<float>, PathNode> node_data;
         std::priority_queue<OpenListNode, std::vector<OpenListNode>, std::greater<>> open_list;
 
@@ -78,35 +77,33 @@ namespace omath::pathfinding
             auto current = open_list.top().position;
             open_list.pop();
 
-            if (closed_list.contains(current))
-                continue;
-
             auto current_node_it = node_data.find(current);
-            if (current_node_it == node_data.end())
+            if (current_node_it == node_data.end() || current_node_it->second.closed)
                 continue;
 
-            const auto current_node = current_node_it->second;
-
-            closed_list.emplace(current, current_node);
+            current_node_it->second.closed = true;
+            const float current_g_cost = current_node_it->second.g_cost;
 
             if (current == end_vertex)
-                return reconstruct_final_path(closed_list, current);
+                return reconstruct_final_path(node_data, current);
 
             for (const auto& neighbor: nav_mesh.get_neighbors(current))
             {
-                if (closed_list.contains(neighbor))
-                    continue;
+                const float tentative_g_cost = current_g_cost + neighbor.distance_to(current);
 
-                const float tentative_g_cost = current_node.g_cost + neighbor.distance_to(current);
+                auto [node_it, inserted] = node_data.try_emplace(neighbor, PathNode{current, tentative_g_cost});
 
-                auto node_it = node_data.find(neighbor);
-
-                if (node_it == node_data.end() || tentative_g_cost < node_it->second.g_cost)
+                if (!inserted)
                 {
-                    node_data[neighbor] = PathNode{current, tentative_g_cost};
-                    const float f_cost = tentative_g_cost + neighbor.distance_to(end_vertex);
-                    open_list.push({neighbor, f_cost});
+                    if (node_it->second.closed || tentative_g_cost >= node_it->second.g_cost)
+                        continue;
+
+                    node_it->second.came_from = current;
+                    node_it->second.g_cost = tentative_g_cost;
                 }
+
+                const float f_cost = tentative_g_cost + neighbor.distance_to(end_vertex);
+                open_list.push({neighbor, f_cost});
             }
         }
 
