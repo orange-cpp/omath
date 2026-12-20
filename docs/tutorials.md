@@ -814,5 +814,5 @@ Now that you've completed these tutorials, explore:
 
 - **[API Overview](api_overview.md)** - Map of every module
 - **[Engine Documentation](engines/source_engine/camera_trait.md)** - Engine-specific features
-- **[Examples](../examples/)** - More code examples
+- **[Examples](https://github.com/orange-cpp/omath/tree/main/examples)** - More code examples
 - **[Getting Started](getting_started.md)** - Quick start guide

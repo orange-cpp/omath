@@ -441,6 +441,17 @@ namespace
     std::optional<HeadOffsets> g_head_offsets;
     bool g_head_offsets_resolved = false;
 
+    void resolve_head_offsets(const std::uintptr_t actor)
+    {
+        const auto actor_class = kf1::read_ptr(actor, kf1::k_object_class_offset);
+        const auto head_bone = kf1::find_property_offset(*g_target, actor_class, "HeadBone", g_classes.property);
+        const auto head_height = kf1::find_property_offset(*g_target, actor_class, "HeadHeight", g_classes.property);
+        const auto head_scale = kf1::find_property_offset(*g_target, actor_class, "HeadScale", g_classes.property);
+
+        if (head_bone.has_value() && head_height.has_value() && head_scale.has_value())
+            g_head_offsets = HeadOffsets{*head_bone, *head_height, *head_scale};
+    }
+
     // The point KFMonster::IsHeadShot measures a hit against: the head bone's origin, moved HeadHeight * HeadScale
     // along the bone's X axis. The bone comes from the same calls GetBoneCoords makes in script, so it follows the
     // animation. Nothing when the zed has no skeletal mesh or no head bone.
@@ -459,14 +470,7 @@ namespace
         {
             g_head_offsets_resolved = true;
 
-            const auto actor_class = kf1::read_ptr(actor, kf1::k_object_class_offset);
-            const auto head_bone = kf1::find_property_offset(*g_target, actor_class, "HeadBone", g_classes.property);
-            const auto head_height = kf1::find_property_offset(*g_target, actor_class, "HeadHeight", g_classes.property);
-            const auto head_scale = kf1::find_property_offset(*g_target, actor_class, "HeadScale", g_classes.property);
-
-            if (head_bone.has_value() && head_height.has_value() && head_scale.has_value())
-                g_head_offsets = HeadOffsets{*head_bone, *head_height, *head_scale};
-
+            resolve_head_offsets(actor);
             note(std::format("head bones {}", g_head_offsets.has_value() && get_bone_coords ? "ok" : "unavailable"));
         }
 
@@ -1464,6 +1468,53 @@ namespace
         }
     }
 
+    [[nodiscard]]
+    bool prepare_imgui(IDirect3DDevice9* device)
+    {
+        // Switching to fullscreen, and coming back to it, the game throws its device away and makes a new one. ImGui
+        // holds a reference to the device it was set up on, which keeps the old one alive, and an old device that still
+        // owns the screen keeps the new one lost for good: the game freezes. So ImGui lets go of the device on the
+        // first sign of either, a different device or a lost one, and is set up again once the device presenting is
+        // usable. Letting go also frees ImGui's D3DPOOL_DEFAULT resources, which a Reset needs gone.
+        const auto cooperative = device->TestCooperativeLevel();
+
+        if (g_imgui_ready && (device != g_imgui_device || cooperative != D3D_OK))
+        {
+            note(std::format("releasing ImGui: device {:X} -> {:X}, cooperative level 0x{:08X}",
+                             reinterpret_cast<std::uintptr_t>(g_imgui_device), reinterpret_cast<std::uintptr_t>(device),
+                             static_cast<std::uint32_t>(cooperative)));
+            shutdown_imgui();
+        }
+
+        if (cooperative != D3D_OK)
+            return false;
+
+        if (!g_imgui_ready)
+        {
+            set_stage("init_imgui");
+            init_imgui(device);
+            return false;
+        }
+
+        return true;
+    }
+
+    void update_overlay_keys()
+    {
+        // GetAsyncKeyState is global, so the edges are always consumed but only count while the game is in front
+        const auto end_pressed = kf1_overlay::key_pressed(VK_END, g_end_was_down);
+        const auto insert_pressed = kf1_overlay::key_pressed(VK_INSERT, g_insert_was_down);
+
+        if (GetForegroundWindow() == g_game_window)
+        {
+            if (end_pressed)
+                request_unload();
+
+            if (insert_pressed)
+                g_menu_open = !g_menu_open;
+        }
+    }
+
     void present_frame(IDirect3DDevice9* device)
     {
         ++g_frame;
@@ -1487,30 +1538,8 @@ namespace
             return;
         }
 
-        // Switching to fullscreen, and coming back to it, the game throws its device away and makes a new one. ImGui
-        // holds a reference to the device it was set up on, which keeps the old one alive, and an old device that still
-        // owns the screen keeps the new one lost for good: the game freezes. So ImGui lets go of the device on the
-        // first sign of either, a different device or a lost one, and is set up again once the device presenting is
-        // usable. Letting go also frees ImGui's D3DPOOL_DEFAULT resources, which a Reset needs gone.
-        const auto cooperative = device->TestCooperativeLevel();
-
-        if (g_imgui_ready && (device != g_imgui_device || cooperative != D3D_OK))
-        {
-            note(std::format("releasing ImGui: device {:X} -> {:X}, cooperative level 0x{:08X}",
-                             reinterpret_cast<std::uintptr_t>(g_imgui_device), reinterpret_cast<std::uintptr_t>(device),
-                             static_cast<std::uint32_t>(cooperative)));
-            shutdown_imgui();
-        }
-
-        if (cooperative != D3D_OK)
+        if (!prepare_imgui(device))
             return;
-
-        if (!g_imgui_ready)
-        {
-            set_stage("init_imgui");
-            init_imgui(device);
-            return;
-        }
 
         static auto last_memory_note = std::chrono::steady_clock::now();
 
@@ -1520,18 +1549,7 @@ namespace
             note_memory();
         }
 
-        // GetAsyncKeyState is global, so the edges are always consumed but only count while the game is in front
-        const auto end_pressed = kf1_overlay::key_pressed(VK_END, g_end_was_down);
-        const auto insert_pressed = kf1_overlay::key_pressed(VK_INSERT, g_insert_was_down);
-
-        if (GetForegroundWindow() == g_game_window)
-        {
-            if (end_pressed)
-                request_unload();
-
-            if (insert_pressed)
-                g_menu_open = !g_menu_open;
-        }
+        update_overlay_keys();
 
         set_stage("imgui_new_frame");
         ImGui_ImplDX9_NewFrame();

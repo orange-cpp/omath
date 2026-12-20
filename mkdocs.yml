@@ -187,6 +187,7 @@ nav:
           - Constants: engines/rage_engine/constants.md
           - Formulas: engines/rage_engine/formulas.md
   - Tooling:
+      - Silhouette glow: glow/overview.md
       - HUD & overlays:
           - Overview: hud/overview.md
           - Screen overlay: hud/screen_overlay.md

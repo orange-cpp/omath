@@ -18,6 +18,9 @@
   --md-primary-bg-color--light: #4b5060;
   --md-accent-fg-color: #e8590c;
   --md-typeset-a-color: #d9480f;
+  --omath-border: rgba(0, 0, 0, 0.09);
+  --omath-surface: #f6f7fa;
+  --omath-surface-hover: #eef0f5;
 }
 
 [data-md-color-scheme="slate"] {
@@ -56,12 +59,6 @@
   --omath-border: rgba(255, 255, 255, 0.07);
   --omath-surface: #12151c;
   --omath-surface-hover: #181c25;
-}
-
-[data-md-color-scheme="default"] {
-  --omath-border: rgba(0, 0, 0, 0.09);
-  --omath-surface: #f6f7fa;
-  --omath-surface-hover: #eef0f5;
 }
 
 /* ---------- Base ---------- */
@@ -246,6 +243,8 @@ body {
 .md-typeset pre > code {
   border: 0;
   padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
 .md-typeset .highlight,
@@ -258,11 +257,6 @@ body {
   background-color: var(--md-code-bg-color);
   box-shadow: var(--md-shadow-z1);
   overflow: hidden;
-}
-
-.md-typeset pre > code {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
 .md-clipboard {

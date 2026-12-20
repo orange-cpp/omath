@@ -696,6 +696,42 @@ namespace kf1_overlay
         canvas->AddText({24.f, 24.f}, IM_COL32(220, 220, 220, 255), text.c_str());
     }
 
+    inline int draw_actors(const WindowRect& rect, const Camera& camera, const std::vector<LiveZed>& zeds,
+                           const std::vector<LiveZed>& allies, const EspSettings& settings)
+    {
+        auto drawn = 0;
+
+        // One position read per zed feeds both the box and the radar blip
+        for (const auto& zed : zeds)
+        {
+            const auto distance = camera.get_origin().distance_to(zed.position);
+
+            if (settings.radar)
+                draw_radar_blip(rect, camera, zed.position, settings.radar_range, IM_COL32(80, 220, 120, 255));
+
+            if (settings.zeds && distance <= settings.max_distance && zed.bounds.has_value()
+                && draw_actor_box(camera, zed, *zed.bounds, distance, settings.color, settings))
+                ++drawn;
+        }
+
+        for (const auto& ally : allies)
+        {
+            if (!settings.allies)
+                break;
+
+            const auto distance = camera.get_origin().distance_to(ally.position);
+
+            if (settings.radar)
+                draw_radar_blip(rect, camera, ally.position, settings.radar_range,
+                                ImGui::ColorConvertFloat4ToU32(settings.ally_color));
+
+            if (distance <= settings.max_distance && ally.bounds.has_value())
+                draw_actor_box(camera, ally, *ally.bounds, distance, settings.ally_color, settings);
+        }
+
+        return drawn;
+    }
+
     // One frame of the overlay: camera readout, world origin marker, radar, every living zed and every ally
     inline void draw_overlay(const WindowRect& rect, const kf1::LocalPlayer& player, const ActorTracker& tracker,
                              const std::vector<LiveZed>& zeds, const std::vector<LiveZed>& allies,
@@ -725,35 +761,7 @@ namespace kf1_overlay
             if (settings.radar)
                 draw_radar_blip(rect, camera, world_origin, settings.radar_range, IM_COL32(255, 170, 0, 255));
 
-            auto drawn = 0;
-
-            // One position read per zed feeds both the box and the radar blip
-            for (const auto& zed : zeds)
-            {
-                const auto distance = state.position.distance_to(zed.position);
-
-                if (settings.radar)
-                    draw_radar_blip(rect, camera, zed.position, settings.radar_range, IM_COL32(80, 220, 120, 255));
-
-                if (settings.zeds && distance <= settings.max_distance && zed.bounds.has_value()
-                    && draw_actor_box(camera, zed, *zed.bounds, distance, settings.color, settings))
-                    ++drawn;
-            }
-
-            for (const auto& ally : allies)
-            {
-                if (!settings.allies)
-                    break;
-
-                const auto distance = state.position.distance_to(ally.position);
-
-                if (settings.radar)
-                    draw_radar_blip(rect, camera, ally.position, settings.radar_range,
-                                    ImGui::ColorConvertFloat4ToU32(settings.ally_color));
-
-                if (distance <= settings.max_distance && ally.bounds.has_value())
-                    draw_actor_box(camera, ally, *ally.bounds, distance, settings.ally_color, settings);
-            }
+            const auto drawn = draw_actors(rect, camera, zeds, allies, settings);
 
             if (settings.status_panel)
                 draw_status(

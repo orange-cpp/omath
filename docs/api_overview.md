@@ -747,5 +747,5 @@ omath::unity_engine::Camera unity_camera{pos, se::ViewAngles{}, /* ... */};
 - [Installation Instructions](install.md)
 - [Tutorials](tutorials.md)
 - [Best Practices](best_practices.md)
-- [Examples Directory](../examples/)
+- [Examples Directory](https://github.com/orange-cpp/omath/tree/main/examples)
 - Individual module documentation in respective folders

@@ -337,7 +337,7 @@ Now that you have the basics, explore these topics:
 
 1. **[API Overview](api_overview.md)** - Map of every module
 2. **[Tutorials](tutorials.md)** - Step-by-step walkthroughs
-3. **[Examples](../examples/)** - Working code examples
+3. **[Examples](https://github.com/orange-cpp/omath/tree/main/examples)** - Working code examples
 4. **[Best Practices](best_practices.md)** - Performance and safety guidelines
 
 ---
