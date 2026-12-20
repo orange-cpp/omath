@@ -1,16 +1,11 @@
 //
 // Created by Vlad on 8/14/2026.
 //
-// Killing Floor 1 (KF_VERSION 1065, Unreal Engine 2.5) overlay as a DLL. Where example_kf1_overlay watches the game
-// from a second process and draws into a window of its own, this one lives inside the game: omath's HooksManager
-// hooks IDirect3DDevice9::Present and ImGui draws straight onto the game's back buffer, so there is no window to keep
-// aligned and nothing to composite.
+// Killing Floor 1 (KF_VERSION 1065, Unreal Engine 2.5) overlay DLL. ImGui draws onto the game's Direct3D 9 back buffer.
 //
 // The game has to run its Direct3D 9 renderer (D3D9Drv). Build it 32 bit, KillingFloor.exe is a 32 bit process.
 //
-// The game's memory is read with the same kf1_common/kf1_target.hpp the standalone overlay uses. ReadProcessMemory
-// on the current process is kept on purpose instead of plain pointer reads: it reports a bad address as a failed read
-// instead of faulting inside the game. Present runs on the game's own thread, so no read ever races a game tick.
+// The overlay shares kf1_common/kf1_target.hpp with the KF1 dumper.
 //
 // END unloads the DLL while the game window is in front. INSERT toggles the ImGui menu. The menu bar opens
 // Settings and Sensors and resets window positions. Drag the sensor panel while the menu is open.
@@ -271,8 +266,7 @@ namespace
         if (!core_base || !engine_base)
             return std::nullopt;
 
-        kf1::Target target{.process_id = GetCurrentProcessId(),
-                           .engine_base = engine_base,
+        kf1::Target target{.engine_base = engine_base,
                            .g_obj_objects = core_base + kf1::k_g_obj_objects_rva,
                            .g_names = core_base + kf1::k_g_names_rva,
                            .object_array = kf1::object_array_layout(),
@@ -1517,7 +1511,7 @@ namespace
 
         // The back buffer is what the game renders into, so its size is exactly the viewport the projection needs
         const auto display = ImGui::GetIO().DisplaySize;
-        const kf1_overlay::WindowRect rect{0, 0, static_cast<int>(display.x), static_cast<int>(display.y)};
+        const kf1_overlay::WindowRect rect{static_cast<int>(display.x), static_cast<int>(display.y)};
 
         // The software cursor stands in for the one the game hides while it holds the mouse
         ImGui::GetIO().MouseDrawCursor = g_menu_open;

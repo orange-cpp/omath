@@ -1,8 +1,7 @@
 //
 // Created by Vlad on 8/14/2026.
 //
-// Pieces of the KF1 overlay that do not care how ImGui gets onto the screen, shared by the standalone GLFW window
-// (example_kf1_overlay) and the DirectX 9 hook (example_kf1_overlay_dll).
+// HUD widgets and drawing helpers for the KF1 overlay DLL.
 
 #pragma once
 #include "kf1_common/kf1_target.hpp"
@@ -61,8 +60,7 @@ namespace kf1_overlay
     // What an ally goes by until the server has told its name
     constexpr std::string_view k_unnamed_ally = "Ally";
 
-    // What the overlay draws. The DLL's menu changes these while the game runs, the standalone overlay keeps the
-    // defaults.
+    // The overlay menu changes these settings while the game runs.
     struct EspSettings final
     {
         bool zeds = true;
@@ -85,13 +83,8 @@ namespace kf1_overlay
 
     struct WindowRect final
     {
-        int x{};
-        int y{};
         int width{};
         int height{};
-
-        [[nodiscard]]
-        bool operator==(const WindowRect&) const = default;
     };
 
     // Unreal is Z up

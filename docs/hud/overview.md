@@ -100,7 +100,7 @@ Things worth knowing about this style:
 ## Examples in the repository
 
 * `examples/example_hud` — desktop GLFW + ImGui window with a control panel for every widget (`gui/main_window.cpp` builds full `EntityOverlay` and `ScreenOverlay` trees in this style, with gradients, glows and animated paints). Built with `OMATH_BUILD_EXAMPLES`.
-* `examples/example_kf1_overlay` — a transparent click-through overlay for a game. It projects world positions with omath's Unreal `Camera` and draws markers and a radar with ImGui's draw list directly; it is a good reference for window setup and camera input, but it does not go through the HUD widget classes.
+* `examples/example_kf1_overlay` — the 32-bit KF1 overlay DLL uses `EntityOverlay` and Dear ImGui to draw HUD widgets on a Direct3D 9 back buffer.
 * `tests/general/unit_test_entity_overlay.cpp` — `EntityOverlay::from_aabb` behaviour.
 * `tests/lua/hud_tests.lua` — scripted overlay tests using a recording renderer.
 

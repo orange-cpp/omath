@@ -327,7 +327,7 @@ See: [Pattern Scanning](utility/pattern_scan.md)
 | Walk a bot along a navigation mesh | [A*](pathfinding/a_star.md), [Navigation mesh](pathfinding/navigation_mesh.md), [Walk bot](pathfinding/walk_bot.md) |
 | Predict a round that has air drag | [Drag engine](projectile_prediction/proj_pred_engine_drag.md), [Projectile flight](projectile_prediction/projectile_flight.md) |
 
-The repository's `examples/` directory contains runnable projects: a barycentric-coordinates demo, a GLFW/OpenGL window that renders a mesh through an OMath camera, a projection matrix builder, a signature scanner, the HUD gallery, DirectX 9/11/12 and OpenGL hook DLLs, and a complete process-attached overlay (`example_kf1_dumper`, `example_kf1_overlay`). Build them with `-DOMATH_BUILD_EXAMPLES=ON`.
+The repository's `examples/` directory includes a barycentric-coordinates demo, a GLFW/OpenGL window that renders a mesh through an OMath camera, a projection matrix builder, a signature scanner, the HUD gallery, DirectX 9/11/12 and OpenGL hook DLLs, and the KF1 dumper. Enable examples with `-DOMATH_BUILD_EXAMPLES=ON`. The KF1 overlay target, `example_kf1_overlay_dll`, is available on 32-bit Windows builds with hooking and ImGui enabled.
 
 ---
 

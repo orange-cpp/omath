@@ -2,7 +2,7 @@
 // Created by Vlad on 8/14/2026.
 //
 // Shared reader for Killing Floor 1 (KF_VERSION 1065, Unreal Engine 2.5), used by example_kf1_dumper and
-// example_kf1_overlay. Everything here is pure ReadProcessMemory, nothing is injected into the game.
+// example_kf1_overlay_dll.
 //
 // The offsets are for Core.dll of build 1065, derived by disassembling its own accessors. A different Core.dll means
 // re-deriving them, see docs/engines/unreal_engine/actor_name.md.
@@ -108,7 +108,7 @@ namespace kf1
     }
 
     // The write counterpart of read. It only works for a caller inside the game, whose g_process is the current process
-    // pseudo handle. The handle the standalone overlay opens carries PROCESS_VM_READ alone, so there every write fails.
+    // pseudo handle.
     template<class Type>
     [[nodiscard]]
     bool write(const std::uintptr_t address, const Type& value)
@@ -202,35 +202,6 @@ namespace kf1
         return module_base;
     }
 
-    // The game's top level window, needed by the overlay to know where to sit
-    [[nodiscard]]
-    inline HWND find_main_window(const DWORD process_id)
-    {
-        struct Search
-        {
-            DWORD process_id;
-            HWND window;
-        } search{process_id, nullptr};
-
-        EnumWindows(
-                [](const HWND window, const LPARAM param) -> BOOL
-                {
-                    auto* state = reinterpret_cast<Search*>(param);
-                    DWORD owner{};
-                    GetWindowThreadProcessId(window, &owner);
-
-                    if (owner != state->process_id || !IsWindowVisible(window) || GetWindow(window, GW_OWNER))
-                        return TRUE;
-
-                    state->window = window;
-
-                    return FALSE;
-                },
-                reinterpret_cast<LPARAM>(&search));
-
-        return search.window;
-    }
-
     // The ue2_5() presets already carry the right 4 byte pointer width for this x86 target and match KF1 1065
     // (UObject::Name at 0x24, UTF-16 FNameEntry text at 0xC) exactly, no overrides needed
     [[nodiscard]]
@@ -247,7 +218,6 @@ namespace kf1
 
     struct Target final
     {
-        DWORD process_id{};
         std::uintptr_t engine_base{};
         std::uintptr_t g_obj_objects{};
         std::uintptr_t g_names{};
@@ -284,8 +254,7 @@ namespace kf1
             return std::nullopt;
         }
 
-        Target target{.process_id = process_id,
-                      .engine_base = find_module_base(process_id, L"Engine.dll"),
+        Target target{.engine_base = find_module_base(process_id, L"Engine.dll"),
                       .g_obj_objects = core_base + k_g_obj_objects_rva,
                       .g_names = core_base + k_g_names_rva,
                       .object_array = object_array_layout(),
