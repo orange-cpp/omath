@@ -185,28 +185,35 @@ namespace omath::glow::d3d12
         return mask;
     }
 
-    void D3d12::draw(const Mask& mask, Target target, const DrawPasses& p)
+    void D3d12::validate_draw(const Mask& mask, const Target& target, const DrawPasses& p) const
     {
         if (!target.list || !target.color.ptr || mask.extent != p.mask_extent || mask.device.Get() != m_device.Get())
             throw std::invalid_argument("Invalid glow target, mask extent or device");
         if (p.output_extent.width() > LONG_MAX || p.output_extent.height() > LONG_MAX)
             throw std::invalid_argument("Glow output exceeds scissor range");
-        const bool stencil = target.stencil.ptr && p.uses_stencil();
+    }
+
+    ID3D12PipelineState* D3d12::composite_pipeline(std::optional<GlowStyle> style, bool stencil)
+    {
         if (stencil && m_stencil == DXGI_FORMAT_UNKNOWN)
             throw std::invalid_argument("No stencil format configured");
+        if (!style)
+            return stencil ? m_stencil_composite.Get() : m_composite.Get();
 
-        auto* composite = stencil ? m_stencil_composite.Get() : m_composite.Get();
-        if (p.style)
+        auto& cached = m_styles.at(static_cast<std::size_t>(*style))[stencil];
+        if (!cached)
         {
-            auto& cached = m_styles.at(static_cast<std::size_t>(*p.style))[stencil];
-            if (!cached)
-            {
-                const auto code = compile(shaders::styled(shaders::Api::DIRECT3D11, *p.style).composite_fragment);
-                cached = pipeline(m_quad.Get(), code.Get(), m_linear, true, stencil ? m_stencil : DXGI_FORMAT_UNKNOWN);
-            }
-            composite = cached.Get();
+            const auto code = compile(shaders::styled(shaders::Api::DIRECT3D11, *style).composite_fragment);
+            cached = pipeline(m_quad.Get(), code.Get(), m_linear, true, stencil ? m_stencil : DXGI_FORMAT_UNKNOWN);
         }
+        return cached.Get();
+    }
 
+    void D3d12::draw(const Mask& mask, Target target, const DrawPasses& p)
+    {
+        validate_draw(mask, target, p);
+        const bool stencil = target.stencil.ptr && p.uses_stencil();
+        auto* composite = composite_pipeline(p.style, stencil);
         auto& list = *target.list;
         list.SetDescriptorHeaps(1, mask.shader_heap.GetAddressOf());
         list.SetGraphicsRootSignature(m_root.Get());

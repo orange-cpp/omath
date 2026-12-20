@@ -144,7 +144,7 @@ namespace omath::glow
         {
             if (quality == Quality::FULL)
                 return output;
-            return {std::max(1u, output.width() / 2), std::max(1u, output.height() / 2)};
+            return {(std::max)(1u, output.width() / 2), (std::max)(1u, output.height() / 2)};
         }
 
         [[nodiscard]] ClassicPasses passes(Extent output) const noexcept

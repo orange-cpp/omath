@@ -115,6 +115,11 @@ namespace omath::glow::opengl
             }
         };
 
+        bool fits_viewport(Extent size)
+        {
+            return size.width() <= INT_MAX && size.height() <= INT_MAX;
+        }
+
         void viewport(Extent size)
         {
             glViewport(0, 0, static_cast<GLsizei>(size.width()), static_cast<GLsizei>(size.height()));
@@ -127,6 +132,20 @@ namespace omath::glow::opengl
         Program blur, styled_blur, composite, resolve;
         std::array<Program, all_styles.size()> styles;
         RenderTexture horizontal, linear, srgb, output;
+
+        Program& composite_program(std::optional<GlowStyle> style)
+        {
+            if (!style)
+                return composite;
+
+            auto& program = styles.at(static_cast<std::size_t>(*style));
+            if (!program.handle)
+            {
+                const auto sources = shaders::styled(api, *style);
+                program.link(sources.fullscreen_vertex, sources.composite_fragment);
+            }
+            return program;
+        }
 
         ~Pipeline()
         {
@@ -161,19 +180,13 @@ namespace omath::glow::opengl
 
     void OpenGl::draw(unsigned mask, Target target, const DrawPasses& p)
     {
-        if (!mask || p.output_extent.width() > INT_MAX || p.output_extent.height() > INT_MAX
-            || p.mask_extent.width() > INT_MAX || p.mask_extent.height() > INT_MAX)
+        if (!mask || !fits_viewport(p.output_extent) || !fits_viewport(p.mask_extent))
             throw std::invalid_argument("Invalid glow mask or viewport size");
         auto& pipeline = *m_pipeline;
         const bool styled = p.style.has_value();
         auto& blur = styled ? pipeline.styled_blur : pipeline.blur;
         auto& vertical = styled ? pipeline.linear : pipeline.srgb;
-        auto& composite = styled ? pipeline.styles.at(static_cast<std::size_t>(*p.style)) : pipeline.composite;
-        if (!composite.handle)
-        {
-            const auto sources = shaders::styled(api, *p.style);
-            composite.link(sources.fullscreen_vertex, sources.composite_fragment);
-        }
+        auto& composite = pipeline.composite_program(p.style);
         glActiveTexture(GL_TEXTURE0);
         pipeline.horizontal.prepare(p.mask_extent, GL_RGBA8);
         vertical.prepare(p.mask_extent, styled ? GL_RGBA8 : GL_SRGB8_ALPHA8);

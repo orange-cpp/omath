@@ -211,26 +211,30 @@ namespace omath::glow::detail
             context->PSSetShaderResources(0, 2, empty);
         }
 
+        PixelShader* composite_shader(DXGI_FORMAT format, std::optional<GlowStyle> style)
+        {
+            if (!style)
+            {
+                linear_format(format);
+                return composite.Get();
+            }
+
+            if (format != DXGI_FORMAT_R8G8B8A8_UNORM && format != DXGI_FORMAT_B8G8R8A8_UNORM
+                && format != DXGI_FORMAT_B8G8R8X8_UNORM)
+                throw std::invalid_argument("Styled glow requires an 8-bit UNORM scene view");
+            auto& cached = styles.at(static_cast<std::size_t>(*style));
+            if (!cached)
+                cached = pixel_shader(shaders::styled(api, *style).composite_fragment);
+            return cached.Get();
+        }
+
         void draw(ShaderResourceView* mask, RenderTargetView* color, DepthStencilView* stencil, const DrawPasses& p)
         {
             if (!mask || !color)
                 throw std::invalid_argument("Glow requires mask and scene views");
             RenderDesc desc{};
             color->GetDesc(&desc);
-            auto* shader = composite.Get();
-            if (p.style)
-            {
-                if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-                    && desc.Format != DXGI_FORMAT_B8G8R8X8_UNORM)
-                    throw std::invalid_argument("Styled glow requires an 8-bit UNORM scene view");
-                auto& cached = styles.at(static_cast<std::size_t>(*p.style));
-                if (!cached)
-                    cached = pixel_shader(shaders::styled(api, *p.style).composite_fragment);
-                shader = cached.Get();
-            }
-            else
-                linear_format(desc.Format);
-
+            auto* shader = composite_shader(desc.Format, p.style);
             if (!p.uses_stencil())
                 stencil = nullptr;
             if (extent != p.mask_extent)

@@ -44,6 +44,8 @@ namespace omath::glow::d3d12
         void draw(const Mask& mask, Target target, const DrawPasses& passes);
 
     private:
+        void validate_draw(const Mask& mask, const Target& target, const DrawPasses& passes) const;
+        [[nodiscard]] ID3D12PipelineState* composite_pipeline(std::optional<GlowStyle> style, bool stencil);
         [[nodiscard]] ComPtr<ID3D12PipelineState> pipeline(ID3DBlob* vertex, ID3DBlob* pixel, DXGI_FORMAT color,
                                                            bool blend, DXGI_FORMAT stencil = DXGI_FORMAT_UNKNOWN) const;
         ComPtr<ID3D12Device> m_device;
