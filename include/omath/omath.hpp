@@ -128,3 +128,14 @@
 // Utility
 #include "omath/utility/pattern_scan.hpp"
 #include "omath/utility/pe_pattern_scan.hpp"
+
+// Keep native graphics headers last and share linkage with the named module.
+extern "C++" {
+#include "omath/glow/glow.hpp"
+#include "omath/glow/shaders.hpp"
+#include "omath/glow/d3d9.hpp"
+#include "omath/glow/d3d10.hpp"
+#include "omath/glow/d3d11.hpp"
+#include "omath/glow/d3d12.hpp"
+#include "omath/glow/opengl.hpp"
+}

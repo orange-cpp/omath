@@ -2,6 +2,11 @@
 
 include(CMakeFindDependencyMacro)
 
+if (@OMATH_GLOW_OPENGL@)
+    find_dependency(GLEW)
+    find_dependency(OpenGL)
+endif()
+
 if (@OMATH_IMGUI_INTEGRATION@)
     find_dependency(imgui CONFIG)
 endif()

@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,15 @@ module;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#if defined(OMATH_GLOW_D3D9)
+#include <d3d9.h>
+#endif
+#if defined(OMATH_GLOW_D3D12)
+#include <d3d12.h>
+#endif
+#if defined(OMATH_GLOW_D3D9) || defined(OMATH_GLOW_D3D12)
+#include <wrl/client.h>
+#endif
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #elif defined(__linux__) || defined(__unix__)
