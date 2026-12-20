@@ -43,8 +43,19 @@ if has_config("imgui") then
     add_packages("imgui")
 end
 
+for _, api in ipairs({"opengl", "d3d9", "d3d10", "d3d11", "d3d12"}) do
+    option("glow_" .. api)
+        set_default(false)
+        set_showmenu(true)
+    option_end()
+end
+
+if has_config("examples") or has_config("glow_opengl") then
+    add_requires("glew")
+end
+
 if has_config("examples") then
-    add_requires("glew", "glfw")
+    add_requires("glfw")
 end
 
 if has_config("tests") then
@@ -54,6 +65,19 @@ end
 target("omath")
     set_kind("static")
     add_files("source/**.cpp")
+    if has_config("glow_opengl") then
+        add_defines("OMATH_GLOW_OPENGL", {public = true})
+        add_packages("glew")
+        add_syslinks(is_plat("windows") and "opengl32" or "GL")
+    end
+    if is_plat("windows") then
+        for version = 9, 12 do
+            if has_config("glow_d3d" .. version) then
+                add_defines("OMATH_GLOW_D3D" .. version, {public = true})
+                add_syslinks("d3d" .. version, "d3dcompiler")
+            end
+        end
+    end
     add_includedirs("include", {public = true})
     add_headerfiles("include/(**.hpp)", {prefixdir = "omath"})
     on_config(function (target)

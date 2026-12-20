@@ -39,6 +39,10 @@
         "benchmark"
       ]
     },
+    "glow-opengl": {
+      "description": "OpenGL 4.3 glow backend",
+      "dependencies": ["glew", "opengl"]
+    },
     "hooking": {
       "description": "Add interface for automatic hooking of DirectX",
       "dependencies": [

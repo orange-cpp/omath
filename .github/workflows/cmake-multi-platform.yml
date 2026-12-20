@@ -209,10 +209,13 @@ jobs:
       ##########################################################################
       # Coverage (x64-windows only)
       ##########################################################################
-      - name: Install LLVM
+      - name: Select Visual Studio LLVM for coverage
         if: ${{ matrix.triplet == 'x64-windows' }}
+        shell: pwsh
         run: |
-          choco install llvm -y
+          $llvm = (Join-Path $env:VCINSTALLDIR "Tools/Llvm/x64/bin").Replace('\', '/')
+          & "$llvm/clang-cl.exe" --version
+          "LLVM_BIN=$llvm" >> $env:GITHUB_ENV
 
       - name: Clean Build Directory for Coverage
         if: ${{ matrix.triplet == 'x64-windows' }}
@@ -229,9 +232,9 @@ jobs:
         shell: bash
         run: |
           cmake --preset ${{ matrix.preset }} \
-            -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" \
-            -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" \
-            -DCMAKE_LINKER="C:/Program Files/LLVM/bin/lld-link.exe" \
+            -DCMAKE_C_COMPILER="$LLVM_BIN/clang-cl.exe" \
+            -DCMAKE_CXX_COMPILER="$LLVM_BIN/clang-cl.exe" \
+            -DCMAKE_LINKER="$LLVM_BIN/lld-link.exe" \
             -DOMATH_BUILD_TESTS=ON \
             -DOMATH_BUILD_BENCHMARK=OFF \
             -DOMATH_ENABLE_COVERAGE=ON \
@@ -257,7 +260,7 @@ jobs:
           $profile = "$buildDir/unit_tests.profdata"
           $htmlDir = "$buildDir/coverage-html"
 
-          & "C:/Program Files/LLVM/bin/llvm-profdata.exe" merge `
+          & "$env:LLVM_BIN/llvm-profdata.exe" merge `
             -sparse "$buildDir/unit_tests.profraw" `
             -o $profile
 
@@ -265,7 +268,7 @@ jobs:
             exit $LASTEXITCODE
           }
 
-          & "C:/Program Files/LLVM/bin/llvm-cov.exe" show $exePath `
+          & "$env:LLVM_BIN/llvm-cov.exe" show $exePath `
             "-instr-profile=$profile" `
             "-format=html" `
             "-output-dir=$htmlDir" `
