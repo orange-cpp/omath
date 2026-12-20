@@ -207,8 +207,7 @@ namespace omath::hud
         template<class Camera, class Aabb>
         [[nodiscard]]
         static std::expected<EntityOverlay, EntityOverlayError>
-        from_aabb(const Camera& camera, const Aabb& aabb, [[maybe_unused]] const float aspect,
-                  const std::shared_ptr<HudRendererInterface>& renderer)
+        from_aabb(const Camera& camera, const Aabb& aabb, const std::shared_ptr<HudRendererInterface>& renderer)
         {
             Vector2<float> min{};
             Vector2<float> max{};

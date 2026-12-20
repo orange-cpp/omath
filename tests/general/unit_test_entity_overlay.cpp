@@ -13,7 +13,7 @@ TEST(EntityOverlayTests, FromAabbSupportsDoubleCameraCoordinates)
     const omath::unreal_engine::Camera camera{{0.0, 0.0, 0.0}, {}, {1920.f, 1080.f}, fov, 0.01, 1000.0};
     const omath::primitives::Aabb<double> aabb{{90.0, -1.0, -1.0}, {110.0, 1.0, 1.0}};
 
-    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb, 0.5f,
+    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb,
                                                               std::shared_ptr<omath::hud::HudRendererInterface>{});
 
     ASSERT_TRUE(overlay.has_value());
@@ -25,7 +25,7 @@ TEST(EntityOverlayTests, FromAabbReturnsErrorCodeIfNoVertexProjects)
     const omath::unreal_engine::Camera camera{{0.0, 0.0, 0.0}, {}, {1920.f, 1080.f}, fov, 0.01, 1000.0};
     const omath::primitives::Aabb<double> aabb{{-110.0, -1.0, -1.0}, {-90.0, 1.0, 1.0}};
 
-    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb, 0.5f,
+    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb,
                                                               std::shared_ptr<omath::hud::HudRendererInterface>{});
 
     ASSERT_FALSE(overlay.has_value());
@@ -38,7 +38,7 @@ TEST(EntityOverlayTests, FromAabbReturnsErrorCodeIfAnyVertexIsBehindCamera)
     const omath::unreal_engine::Camera camera{{0.0, 0.0, 0.0}, {}, {1920.f, 1080.f}, fov, 0.01, 1000.0};
     const omath::primitives::Aabb<double> aabb{{-10.0, -1.0, -1.0}, {110.0, 1.0, 1.0}};
 
-    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb, 0.5f,
+    const auto overlay = omath::hud::EntityOverlay::from_aabb(camera, aabb,
                                                               std::shared_ptr<omath::hud::HudRendererInterface>{});
 
     ASSERT_FALSE(overlay.has_value());
