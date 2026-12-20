@@ -6,13 +6,6 @@ add_subdirectory(example_hud)
 
 if(WIN32)
     add_subdirectory(example_kf1_dumper)
-
-    find_package(imgui CONFIG QUIET)
-    if(imgui_FOUND)
-        add_subdirectory(example_kf1_overlay)
-    else()
-        message(STATUS "[omath] imgui not found - kf1 overlay example skipped")
-    endif()
 endif()
 
 if(OMATH_ENABLE_HOOKING AND WIN32)
@@ -22,7 +15,13 @@ if(OMATH_ENABLE_HOOKING AND WIN32)
     if(imgui_FOUND)
         add_subdirectory(example_dx9_hook)
         add_subdirectory(example_dx11_hook)
-        add_subdirectory(example_dx12_hook)
+        # imgui has no dx12 binding for x86
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            add_subdirectory(example_dx12_hook)
+        elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
+            # Killing Floor 1 is a 32-bit game.
+            add_subdirectory(example_kf1_overlay)
+        endif()
         add_subdirectory(example_opengl_hook)
     else()
         message(STATUS "[omath] imgui not found - hook examples skipped")
