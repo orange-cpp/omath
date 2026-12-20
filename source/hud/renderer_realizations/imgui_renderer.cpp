@@ -4,6 +4,7 @@
 #include "omath/hud/renderer_realizations/imgui_renderer.hpp"
 
 #ifdef OMATH_IMGUI_INTEGRATION
+#include <algorithm>
 #include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -46,7 +47,25 @@ namespace omath::hud
 
     void ImguiHudRenderer::add_rectangle(const Vector2<float>& min, const Vector2<float>& max, const Color& color)
     {
-        ImGui::GetBackgroundDrawList()->AddRect(min.to_im_vec2(), max.to_im_vec2(), color.to_im_color());
+        const auto [left, right] = std::minmax(min.x, max.x);
+        const auto [top, bottom] = std::minmax(min.y, max.y);
+        if (left == right || top == bottom)
+            return;
+
+        auto* draw_list = ImGui::GetBackgroundDrawList();
+        const ImU32 outline = color.to_im_color();
+        if (right - left <= 2.f || bottom - top <= 2.f)
+        {
+            draw_list->AddRectFilled({left, top}, {right, bottom}, outline);
+            return;
+        }
+
+        // Stroked lines can miss corner pixels at fractional positions. Give the corners to the
+        // horizontal strips so translucent outlines also cover each pixel just once.
+        draw_list->AddRectFilled({left, top}, {right, top + 1.f}, outline);
+        draw_list->AddRectFilled({left, bottom - 1.f}, {right, bottom}, outline);
+        draw_list->AddRectFilled({left, top + 1.f}, {left + 1.f, bottom - 1.f}, outline);
+        draw_list->AddRectFilled({right - 1.f, top + 1.f}, {right, bottom - 1.f}, outline);
     }
 
     void ImguiHudRenderer::add_filled_rectangle(const Vector2<float>& min, const Vector2<float>& max,

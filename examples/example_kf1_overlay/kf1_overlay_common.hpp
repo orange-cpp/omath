@@ -607,7 +607,7 @@ namespace kf1_overlay
         static const std::shared_ptr<omath::hud::HudRendererInterface> renderer =
                 std::make_shared<omath::hud::ImguiHudRenderer>();
 
-        auto overlay = omath::hud::EntityOverlay::from_aabb(camera, bounds, 4.f, renderer);
+        auto overlay = omath::hud::EntityOverlay::from_aabb(camera, bounds, renderer);
 
         if (!overlay.has_value())
             return false;

@@ -27,10 +27,10 @@
 // includes do not parse after a plain Windows.h
 #include "omath/hooks/hooks_manager.hpp"
 // clang-format off
+#include "kf1_actor_glow.hpp"
 #include "kf1_common/kf1_target.hpp"
 // clang-format on
 #include "kf1_overlay_common.hpp"
-#include "kf1_actor_glow.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -112,6 +112,7 @@ namespace
         ImVec4 ally_weapon_color{1.f, 1.f, 1.f, 1.f};
         // The blur's scale, how far out the glow stays bright
         float thickness = 5.f;
+        std::optional<omath::glow::GlowStyle> style;
     };
 
     struct SensorSettings final
@@ -178,6 +179,7 @@ namespace
     std::vector<std::uintptr_t> g_ally_weapons;
     safetyhook::InlineHook g_draw_hook;
     GlowSettings g_glow;
+    std::optional<kf1_overlay::GlowRenderer> g_glow_renderer;
     kf1_overlay::ActorGlow g_zed_glow;
     kf1_overlay::ActorGlow g_ally_glow;
     kf1_overlay::ActorGlow g_ally_weapon_glow;
@@ -197,7 +199,7 @@ namespace
     bool g_overlay_watch = false;
     // Whether the last frame had that overlay, which is when a glow has to wait for it
     bool g_hud_overlay = false;
-    // The glows are blurred and waiting for the overlay
+    // The glow textures are ready and waiting for the overlay
     bool g_glows_waiting = false;
 
     void restore_view();
@@ -993,13 +995,19 @@ namespace
         note_memory();
     }
 
+    void release_glows()
+    {
+        g_zed_glow.release();
+        g_ally_glow.release();
+        g_ally_weapon_glow.release();
+        g_glow_renderer.reset();
+    }
+
     void shutdown_imgui()
     {
         omath::hooks::HooksManager::get().unhook_wnd_proc();
         g_imgui_ready = false;
-        g_zed_glow.release();
-        g_ally_glow.release();
-        g_ally_weapon_glow.release();
+        release_glows();
 
         ImGui_ImplDX9_Shutdown();
         ImGui_ImplWin32_Shutdown();
@@ -1044,8 +1052,33 @@ namespace
         ImGui::SetItemTooltip("Shots go exactly where the weapon points");
     }
 
+    void draw_glow_style()
+    {
+        const auto preview = g_glow.style ? omath::glow::name(*g_glow.style).data() : "Classic";
+        if (!ImGui::BeginCombo("Glow style", preview))
+            return;
+
+        if (ImGui::Selectable("Classic", !g_glow.style))
+            g_glow.style.reset();
+        if (!g_glow.style)
+            ImGui::SetItemDefaultFocus();
+
+        for (const auto style : omath::glow::all_styles)
+        {
+            if (ImGui::Selectable(omath::glow::name(style).data(), g_glow.style == style))
+                g_glow.style = style;
+            if (g_glow.style == style)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+
     void draw_esp_tab()
     {
+        ImGui::SeparatorText("Glow");
+        draw_glow_style();
+        ImGui::SliderFloat("Glow size:", &g_glow.thickness, 1.f, 15.f, "%.1f");
+
         ImGui::SeparatorText("Zeds");
         ImGui::Checkbox("Enabled", &g_esp.zeds);
         ImGui::SliderFloat("Max distance:", &g_esp.max_distance, 500.f, 12000.f, "%.0f u");
@@ -1054,7 +1087,6 @@ namespace
         ImGui::SliderFloat("Fill:", &g_esp.fill_alpha, 0.f, 1.f, "%.2f");
         ImGui::Checkbox("Glow##zeds", &g_glow.enabled);
         ImGui::ColorEdit3("Glow color", &g_glow.color.x);
-        ImGui::SliderFloat("Glow size:", &g_glow.thickness, 1.f, 15.f, "%.1f");
         ImGui::Checkbox("Health bar", &g_esp.health_bar);
         ImGui::Checkbox("Name", &g_esp.name);
         ImGui::Checkbox("Health text", &g_esp.health_text);
@@ -1406,17 +1438,29 @@ namespace
         back_buffer->Release();
     }
 
-    void prepare_glow(kf1_overlay::ActorGlow& glow, IDirect3DDevice9* device, const ImVec2& size)
+    void prepare_glows(IDirect3DDevice9* device, const ImVec2& size)
     {
-        if (glow.prepare(device, static_cast<UINT>(size.x), static_cast<UINT>(size.y)))
+        if (!g_glow.enabled && !g_glow.allies && !g_glow.ally_weapons)
             return;
 
-        static auto reported = false;
-
-        if (!reported)
+        try
         {
-            reported = true;
-            note(std::format("glow off: {}", glow.error()));
+            if (!g_glow_renderer)
+                g_glow_renderer.emplace(*device);
+
+            const omath::glow::Extent extent{static_cast<UINT>(size.x), static_cast<UINT>(size.y)};
+            if (g_glow.enabled)
+                g_zed_glow.prepare(*g_glow_renderer, device, extent);
+            if (g_glow.allies)
+                g_ally_glow.prepare(*g_glow_renderer, device, extent);
+            if (g_glow.ally_weapons)
+                g_ally_weapon_glow.prepare(*g_glow_renderer, device, extent);
+        }
+        catch (const std::exception& error)
+        {
+            release_glows();
+            g_glow.enabled = g_glow.allies = g_glow.ally_weapons = false;
+            note(std::format("glow off: {}", error.what()));
         }
     }
 
@@ -1497,14 +1541,7 @@ namespace
         {
             ImGui::GetIO().DisplaySize = *size;
 
-            if (g_glow.enabled)
-                prepare_glow(g_zed_glow, device, *size);
-
-            if (g_glow.allies)
-                prepare_glow(g_ally_glow, device, *size);
-
-            if (g_glow.ally_weapons)
-                prepare_glow(g_ally_weapon_glow, device, *size);
+            prepare_glows(device, *size);
         }
 
         ImGui::NewFrame();
@@ -1663,26 +1700,40 @@ namespace
         g_stage = "idle";
     }
 
-    void blur_glows(IDirect3DDevice9* device)
+    void render_glows(IDirect3DDevice9* device)
     {
-        g_zed_glow.blur(device, g_glow.thickness);
-        g_ally_glow.blur(device, g_glow.thickness);
-        g_ally_weapon_glow.blur(device, g_glow.thickness);
+        static const auto start = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        const auto render = [device, elapsed](kf1_overlay::ActorGlow& glow, const ImVec4& color)
+        {
+            glow.render(device, g_glow.style, g_glow.thickness, {color.x, color.y, color.z}, elapsed);
+        };
+
+        try
+        {
+            render(g_zed_glow, g_glow.color);
+            render(g_ally_glow, g_esp.ally_color);
+            render(g_ally_weapon_glow, g_glow.ally_weapon_color);
+        }
+        catch (const std::exception& error)
+        {
+            g_zed_glow.discard();
+            g_ally_glow.discard();
+            g_ally_weapon_glow.discard();
+            if (g_glow.style)
+                g_glow.style.reset();
+            else
+                g_glow.enabled = g_glow.allies = g_glow.ally_weapons = false;
+            note(std::format("glow draw failed: {}", error.what()));
+        }
     }
 
-    // The first one goes to the log, which is what tells a glow that does not show from one that is not drawn
     void lay_glows(IDirect3DDevice9* device)
     {
         static auto first = true;
-
-        const auto lay = [device](kf1_overlay::ActorGlow& glow, const ImVec4& color)
-        {
-            return glow.lay(device, {color.x, color.y, color.z});
-        };
-
-        const auto zeds = lay(g_zed_glow, g_glow.color);
-        const auto allies = lay(g_ally_glow, g_esp.ally_color);
-        const auto weapons = lay(g_ally_weapon_glow, g_glow.ally_weapon_color);
+        const auto zeds = g_zed_glow.lay(device);
+        const auto allies = g_ally_glow.lay(device);
+        const auto weapons = g_ally_weapon_glow.lay(device);
 
         if ((zeds || allies || weapons) && first)
         {
@@ -1842,7 +1893,7 @@ namespace
         if (!g_silhouette_device)
             return;
 
-        run_glow_step(blur_glows, g_silhouette_device);
+        run_glow_step(render_glows, g_silhouette_device);
 
         if (g_hud_overlay)
             g_glows_waiting = true;
@@ -2039,9 +2090,7 @@ BOOL WINAPI DllMain(const HINSTANCE h_instance, const DWORD reason, const LPVOID
 
             if (g_imgui_ready)
             {
-                g_zed_glow.release();
-                g_ally_glow.release();
-                g_ally_weapon_glow.release();
+                release_glows();
                 ImGui_ImplDX9_Shutdown();
                 ImGui_ImplWin32_Shutdown();
                 ImGui::DestroyContext();

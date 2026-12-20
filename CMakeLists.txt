@@ -153,6 +153,10 @@ if(OMATH_GLOW_OPENGL)
 endif()
 
 if(WIN32)
+    # The 32-bit KF1 overlay example uses the Direct3D 9 glow backend.
+    if(OMATH_BUILD_EXAMPLES AND OMATH_ENABLE_HOOKING AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(OMATH_GLOW_D3D9 ON)
+    endif()
     foreach(version 9 10 11 12)
         if(OMATH_GLOW_D3D${version})
             target_compile_definitions(omath PUBLIC OMATH_GLOW_D3D${version})

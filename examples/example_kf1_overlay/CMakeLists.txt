@@ -12,4 +12,4 @@ set_target_properties(
 # kf1_common/kf1_target.hpp is shared with example_kf1_dumper
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-target_link_libraries(${PROJECT_NAME} PRIVATE omath::omath imgui::imgui d3d9)
+target_link_libraries(${PROJECT_NAME} PRIVATE omath::omath imgui::imgui d3d9 d3dcompiler)
