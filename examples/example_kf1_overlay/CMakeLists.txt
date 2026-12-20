@@ -27,13 +27,6 @@ if(OMATH_ENABLE_HOOKING AND CMAKE_SIZEOF_VOID_P EQUAL 4)
                    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/out/${CMAKE_BUILD_TYPE}"
                    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/out/${CMAKE_BUILD_TYPE}")
 
-    # The menu's look. It is a checkout of its own next to this repository, not a dependency of omath
-    set(KF1_IMGUI_NULLCORE_DIR "${CMAKE_SOURCE_DIR}/../imgui-nullcore" CACHE PATH "imgui-nullcore checkout")
-    add_subdirectory("${KF1_IMGUI_NULLCORE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/imgui-nullcore")
-    set_target_properties(imgui_nullcore PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-
-    # The task bar's start button and the start menu's icons only exist as the preview's generated data
-    target_include_directories(${PROJECT_NAME}_dll PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.."
-                                                           "${KF1_IMGUI_NULLCORE_DIR}/preview/data")
-    target_link_libraries(${PROJECT_NAME}_dll PRIVATE omath::omath imgui::imgui imgui_nullcore::imgui_nullcore d3d9)
+    target_include_directories(${PROJECT_NAME}_dll PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(${PROJECT_NAME}_dll PRIVATE omath::omath imgui::imgui d3d9)
 endif()

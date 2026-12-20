@@ -12,13 +12,9 @@
 // on the current process is kept on purpose instead of plain pointer reads: it reports a bad address as a failed read
 // instead of faulting inside the game. Present runs on the game's own thread, so no read ever races a game tick.
 //
-// END unloads the DLL, and only counts while the game window is in front. There is nothing to click in the overlay,
-// so the game's window procedure and its input are left alone.
-//
-// INSERT opens nullcore's desktop over the game: a task bar with a start button, whose menu opens the Settings window
-// (an Aim-Bot and an ESP tab) and the Sensors window, which sets up nullcore's radar widgets. Those stay on screen with
-// the desktop closed and are dragged into place with it open. Holding the aim key (the right mouse button
-// by default) pulls
+// END unloads the DLL while the game window is in front. INSERT toggles the ImGui menu. The menu bar opens
+// Settings and Sensors and resets window positions. Drag the sensor panel while the menu is open.
+// Holding the aim key (the right mouse button by default) pulls
 // the view onto the head of the zed closest to the crosshair, as long as nothing solid is in the way. That is the one
 // thing in here that writes to the game: the player controller's rotation. With silent aim on, the rotation only
 // points at the head for the game's tick, which is when shots are fired, and is put back before the frame is drawn, so
@@ -55,8 +51,6 @@
 #include <imgui.h>
 #include <imgui_impl_dx9.h>
 #include <imgui_impl_win32.h>
-#include <imgui_internal.h>
-#include <imgui_nullcore/imgui_nullcore.hpp>
 #include <psapi.h>
 #include <thread>
 #include <tuple>
@@ -64,13 +58,8 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-namespace nc = imgui_nullcore;
-
 namespace
 {
-// The desktop's icons, nullcore's own as imgui-nullcore's preview carries them
-#include "images.inc"
-
     // Resolving the reflection classes walks every object name, so a failed attempt is retried once a second at most
     constexpr auto k_retry_interval = std::chrono::seconds(1);
 
@@ -130,6 +119,18 @@ namespace
         float thickness = 5.f;
     };
 
+    struct SensorSettings final
+    {
+        bool enabled = true;
+        int style = 1;
+        int size = 1;
+        float zoom = 10.f;
+        bool dynamic_scaling = true;
+        bool health = true;
+        bool features = true;
+        bool speed = true;
+    };
+
     using RawRotation = std::array<std::int32_t, 3>;
 
     // The controller rotation around a silent aim, as the raw pitch, yaw and roll units the engine stores. The tick
@@ -144,19 +145,6 @@ namespace
         std::uintptr_t weapon{};
         RawRotation weapon_real;
     };
-
-    // A texture of ImGui's, gone with the context like the rest of them, see on_reset
-    struct Icon final
-    {
-        const unsigned char* rgba;
-        int size;
-        ImTextureData* texture{};
-    };
-
-    Icon g_start_icon{k_image_start_button, 16};
-    Icon g_settings_icon{k_image_icon_settings, 16};
-    Icon g_sensors_icon{k_image_icon_maze, 16};
-    Icon g_logo{k_image_logo_nullcore, 64};
 
     // Where the sensors find what they show on the player's pawn, resolved by name for the pawn's class
     struct PawnLayout final
@@ -179,14 +167,12 @@ namespace
     std::chrono::steady_clock::time_point g_last_player_search;
 
     kf1_overlay::ActorTracker g_tracker;
+
     // The sensors bring their own radar
     kf1_overlay::EspSettings g_esp{.radar = false};
-    bool g_sensors_enabled = true;
-    // The crit gauge shows the player's health. The Sequence Burst bar stays off, KF1 has nothing to put on it that its
-    // fixed "SBT" readout would describe.
-    nc::SensorsConfig g_sensors_config{.Zoom = 10.f, .BurstIndicator = false};
-    // Kept out here because nc's own copy goes with the ImGui context
-    nc::SensorsLayout g_sensors_layout;
+    SensorSettings g_sensors;
+    std::optional<ImVec2> g_sensor_center;
+
     PawnLayout g_pawn_layout;
     AimSettings g_aim;
     std::optional<SilentAim> g_silent;
@@ -227,8 +213,8 @@ namespace
     // Pawn::Weapon, resolved by name when a silent aim starts
     std::ptrdiff_t g_weapon_offset = 0;
     bool g_menu_open = false;
-    // The desktop's state is the ImGui context's, so a new context starts with its windows closed
-    bool g_desktop_ready = false;
+    bool g_settings_open = true;
+    bool g_sensors_open = false;
     bool g_insert_was_down = false;
     bool g_end_was_down = false;
     std::atomic<bool> g_unload_requested{false};
@@ -974,11 +960,7 @@ namespace
                          reinterpret_cast<std::uintptr_t>(g_game_window)));
 
         ImGui::CreateContext();
-        // The menu is the only window and the game may hold the mouse, so it may never get the focus to be fully opaque
-        nc::GetOptions().UnfocusedTransparency = false;
-        // The ESP's labels are in Verdana bold
-        g_esp.font = nc::LoadFonts(ImGui::GetIO()).Header;
-        nc::StyleColorsNullcore();
+        ImGui::StyleColorsDark();
         ImGui::GetIO().IniFilename = nullptr;
         ImGui::GetIO().LogFilename = nullptr;
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NavEnableKeyboard;
@@ -1011,62 +993,22 @@ namespace
 
         hook_draw_indexed_primitive(device);
 
-        const auto size = back_buffer_size(device);
-
-        if (g_sensors_layout.Center.x < 0.f && size.has_value())
-            g_sensors_layout.Center = {size->x - k_sensors_corner_offset.x, k_sensors_corner_offset.y};
-
-        nc::SetSensorsLayout(g_sensors_layout);
-
         g_imgui_device = device;
         g_imgui_ready = true;
         note("ImGui initialised");
         note_memory();
     }
 
-    [[nodiscard]]
-    ImTextureRef icon_texture(Icon& icon)
-    {
-        if (!icon.texture)
-        {
-            icon.texture = IM_NEW(ImTextureData)();
-            icon.texture->Create(ImTextureFormat_RGBA32, icon.size, icon.size);
-            std::memcpy(icon.texture->Pixels, icon.rgba, static_cast<std::size_t>(icon.size * icon.size * 4));
-            icon.texture->UseColors = true;
-            ImGui::RegisterUserTexture(icon.texture);
-        }
-
-        return icon.texture->GetTexRef();
-    }
-
-    // After the renderer's shutdown, which has dropped what the device held of them
-    void free_icons()
-    {
-        for (auto* icon : {&g_start_icon, &g_settings_icon, &g_sensors_icon, &g_logo})
-        {
-            if (!icon->texture)
-                continue;
-
-            ImGui::UnregisterUserTexture(icon->texture);
-            IM_DELETE(icon->texture);
-            icon->texture = nullptr;
-        }
-    }
-
     void shutdown_imgui()
     {
         omath::hooks::HooksManager::get().unhook_wnd_proc();
         g_imgui_ready = false;
-        g_desktop_ready = false;
-        g_sensors_layout = nc::GetSensorsLayout();
         g_zed_glow.release();
         g_ally_glow.release();
         g_ally_weapon_glow.release();
 
         ImGui_ImplDX9_Shutdown();
         ImGui_ImplWin32_Shutdown();
-        free_icons();
-        nc::Shutdown();
         ImGui::DestroyContext();
     }
 
@@ -1080,73 +1022,62 @@ namespace
             return names;
         }();
 
-        nc::BeginGroupBox("Aim-Bot");
-        nc::Checkbox("Enabled", &g_aim.enabled);
-        nc::Combo("Aim key:", &g_aim.key, key_names.data(), static_cast<int>(key_names.size()));
-        nc::SetItemTooltip("Held to aim");
-        nc::SliderFloat("Field of view:", &g_aim.cone_degrees, 1.f, 90.f, "%.0f deg");
-        nc::SliderFloat("Range:", &g_aim.range, 500.f, 8000.f, "%.0f u");
-        nc::SliderFloat("Smoothing:", &g_aim.smoothing, .05f, 1.f, "%.2f");
-        nc::SetItemTooltip("Share of the remaining angle covered per frame, 1 snaps");
-        nc::SliderFloat("Aim point:", &g_aim.head_drop, 0.f, .5f, "%.2f below top");
-        nc::SetItemTooltip("For a zed whose head bone cannot be read: how far below the top of its collision box the "
-                           "head is taken to be");
-        nc::Checkbox("Only visible zeds", &g_aim.visible_only);
+        ImGui::SeparatorText("Aim-Bot");
+        ImGui::Checkbox("Enabled", &g_aim.enabled);
+        ImGui::Combo("Aim key:", &g_aim.key, key_names.data(), static_cast<int>(key_names.size()));
+        ImGui::SetItemTooltip("Held to aim");
+        ImGui::SliderFloat("Field of view:", &g_aim.cone_degrees, 1.f, 90.f, "%.0f deg");
+        ImGui::SliderFloat("Range:", &g_aim.range, 500.f, 8000.f, "%.0f u");
+        ImGui::SliderFloat("Smoothing:", &g_aim.smoothing, .05f, 1.f, "%.2f");
+        ImGui::SetItemTooltip("Share of the remaining angle covered per frame, 1 snaps");
+        ImGui::SliderFloat("Aim point:", &g_aim.head_drop, 0.f, .5f, "%.2f below top");
+        ImGui::SetItemTooltip(
+                "For a zed whose head bone cannot be read: how far below the top of its collision box the "
+                "head is taken to be");
+        ImGui::Checkbox("Only visible zeds", &g_aim.visible_only);
 
         ImGui::BeginDisabled(!g_draw_hook);
-        nc::Checkbox("Silent aim", &g_aim.silent);
+        ImGui::Checkbox("Silent aim", &g_aim.silent);
         ImGui::EndDisabled();
-        nc::SetItemTooltip("Shots go to the head while the camera does not move. Smoothing does not apply. Hold the aim "
-                           "key together with fire, or set the aim key to Left mouse");
-        nc::EndGroupBox();
+        ImGui::SetItemTooltip(
+                "Shots go to the head while the camera does not move. Smoothing does not apply. Hold the aim "
+                "key together with fire, or set the aim key to Left mouse");
 
-        nc::BeginGroupBox("Weapon");
-        nc::Checkbox("No recoil", &g_aim.no_recoil);
-        nc::SetItemTooltip("Firing does not kick the view up or sideways");
-        nc::Checkbox("No spread", &g_aim.no_spread);
-        nc::SetItemTooltip("Shots go exactly where the weapon points");
-        nc::EndGroupBox();
+        ImGui::SeparatorText("Weapon");
+        ImGui::Checkbox("No recoil", &g_aim.no_recoil);
+        ImGui::SetItemTooltip("Firing does not kick the view up or sideways");
+        ImGui::Checkbox("No spread", &g_aim.no_spread);
+        ImGui::SetItemTooltip("Shots go exactly where the weapon points");
     }
 
     void draw_esp_tab()
     {
-        // What the colour picker edits, it works on a packed colour that has to outlive the frame
-        static auto color = ImGui::ColorConvertFloat4ToU32(g_esp.color);
-        static auto glow_color = ImGui::ColorConvertFloat4ToU32(g_glow.color);
-        static auto ally_color = ImGui::ColorConvertFloat4ToU32(g_esp.ally_color);
+        ImGui::SeparatorText("Zeds");
+        ImGui::Checkbox("Enabled", &g_esp.zeds);
+        ImGui::SliderFloat("Max distance:", &g_esp.max_distance, 500.f, 12000.f, "%.0f u");
+        ImGui::Checkbox("Box", &g_esp.box);
+        ImGui::ColorEdit4("Box color", &g_esp.color.x);
+        ImGui::SliderFloat("Fill:", &g_esp.fill_alpha, 0.f, 1.f, "%.2f");
+        ImGui::Checkbox("Glow##zeds", &g_glow.enabled);
+        ImGui::ColorEdit3("Glow color", &g_glow.color.x);
+        ImGui::SliderFloat("Glow size:", &g_glow.thickness, 1.f, 15.f, "%.1f");
+        ImGui::Checkbox("Health bar", &g_esp.health_bar);
+        ImGui::Checkbox("Name", &g_esp.name);
+        ImGui::Checkbox("Health text", &g_esp.health_text);
+        ImGui::Checkbox("Distance", &g_esp.distance);
 
-        nc::BeginGroupBox("Zeds");
-        nc::Checkbox("Enabled", &g_esp.zeds);
-        nc::SliderFloat("Max distance:", &g_esp.max_distance, 500.f, 12000.f, "%.0f u");
-        nc::SetNextItemSwatch(&color, "Box Color");
-        nc::LabeledCheckbox("Box:", "Enabled", &g_esp.box);
-        g_esp.color = ImGui::ColorConvertU32ToFloat4(color);
-        nc::SliderFloat("Fill:", &g_esp.fill_alpha, 0.f, 1.f, "%.2f");
-        nc::SetNextItemSwatch(&glow_color, "Glow Color", false);
-        nc::LabeledCheckbox("Glow:", "Enabled", &g_glow.enabled);
-        g_glow.color = ImGui::ColorConvertU32ToFloat4(glow_color);
-        nc::SliderFloat("Glow size:", &g_glow.thickness, 1.f, 15.f, "%.1f");
-        nc::Checkbox("Health bar", &g_esp.health_bar);
-        nc::Checkbox("Name", &g_esp.name);
-        nc::Checkbox("Health text", &g_esp.health_text);
-        nc::Checkbox("Distance", &g_esp.distance);
-        nc::EndGroupBox();
+        ImGui::SeparatorText("Allies");
+        ImGui::Checkbox("ESP", &g_esp.allies);
+        ImGui::SetItemTooltip("Drawn with the options of the Zeds group, the name is the player's");
+        ImGui::ColorEdit3("Ally color", &g_esp.ally_color.x);
+        ImGui::Checkbox("Glow", &g_glow.allies);
+        ImGui::Checkbox("Weapon glow", &g_glow.ally_weapons);
 
-        nc::BeginGroupBox("Allies");
-        nc::SetNextItemSwatch(&ally_color, "Ally Color", false);
-        nc::LabeledCheckbox("ESP:", "Enabled", &g_esp.allies);
-        nc::SetItemTooltip("Drawn with the options of the Zeds group, the name is the player's");
-        g_esp.ally_color = ImGui::ColorConvertU32ToFloat4(ally_color);
-        nc::Checkbox("Glow", &g_glow.allies);
-        nc::Checkbox("Weapon glow", &g_glow.ally_weapons);
-        nc::EndGroupBox();
-
-        nc::BeginGroupBox("Overlay");
-        nc::Checkbox("Radar", &g_esp.radar);
-        nc::SliderFloat("Radar range:", &g_esp.radar_range, 500.f, 8000.f, "%.0f u");
-        nc::Checkbox("World origin marker", &g_esp.origin_marker);
-        nc::Checkbox("Status panel", &g_esp.status_panel);
-        nc::EndGroupBox();
+        ImGui::SeparatorText("Overlay");
+        ImGui::Checkbox("Radar", &g_esp.radar);
+        ImGui::SliderFloat("Radar range:", &g_esp.radar_range, 500.f, 8000.f, "%.0f u");
+        ImGui::Checkbox("World origin marker", &g_esp.origin_marker);
+        ImGui::Checkbox("Status panel", &g_esp.status_panel);
     }
 
     void draw_sensors_settings()
@@ -1154,119 +1085,76 @@ namespace
         static constexpr std::array k_styles{"Square", "Circle"};
         static constexpr std::array k_sizes{"Small", "Medium", "Big"};
 
-        nc::BeginGroupBox("Sensors");
-        nc::Checkbox("Enabled", &g_sensors_enabled);
-        nc::Combo("Style:", &g_sensors_config.Style, k_styles.data(), static_cast<int>(k_styles.size()));
-        nc::Combo("Size:", &g_sensors_config.Size, k_sizes.data(), static_cast<int>(k_sizes.size()));
-        nc::SliderFloat("Zoom:", &g_sensors_config.Zoom, 1.f, 30.f, "%.1f");
-        nc::SetItemTooltip("World units per pixel of the radar");
-        nc::Checkbox("Dynamic Scaling", &g_sensors_config.DynamicScaling);
-        nc::SetItemTooltip("The radar reaches further the faster the player moves");
-        nc::EndGroupBox();
+        ImGui::SeparatorText("Sensors");
+        ImGui::Checkbox("Enabled", &g_sensors.enabled);
+        ImGui::Combo("Style:", &g_sensors.style, k_styles.data(), static_cast<int>(k_styles.size()));
+        ImGui::Combo("Size:", &g_sensors.size, k_sizes.data(), static_cast<int>(k_sizes.size()));
+        ImGui::SliderFloat("Zoom:", &g_sensors.zoom, 1.f, 30.f, "%.1f");
+        ImGui::SetItemTooltip("World units per pixel of the radar");
+        ImGui::Checkbox("Dynamic Scaling", &g_sensors.dynamic_scaling);
+        ImGui::SetItemTooltip("The radar reaches further the faster the player moves");
 
-        nc::BeginGroupBox("Indicators");
-        nc::Checkbox("Health", &g_sensors_config.CritIndicator);
-        nc::Checkbox("Features", &g_sensors_config.FeatureIndicator);
-        nc::SetItemTooltip("AIM lights up while the aim key is held, KF1 has nothing behind the other rows");
-        nc::Checkbox("Speed", &g_sensors_config.SpeedIndicator);
-        nc::EndGroupBox();
-    }
-
-    void draw_start_menu()
-    {
-        if (!nc::BeginStartMenu())
-            return;
-
-        const auto origin = ImGui::GetWindowPos();
-        const auto place = [origin](const float x, const float y)
-        {
-            ImGui::SetCursorScreenPos({origin.x + x, origin.y + y});
-        };
-
-        // The logo and the name where nullcore has the Steam avatar and the name boxes
-        place(3.f, 3.f);
-        nc::Image(icon_texture(g_logo), {64.f, 64.f}, {66.f, 66.f});
-
-        nc::PushToolkitFont(2);
-        place(71.f, 12.f);
-        nc::Label("kf1 overlay", 0.f, 192.f);
-        ImGui::PopFont();
-
-        const auto zeds = std::format("{} zeds", g_aim_zeds.size());
-
-        nc::PushToolkitFont(4);
-        place(71.f, 36.f);
-        nc::Label(zeds.c_str(), 0.f, 192.f);
-
-        place(3.f, 71.f);
-
-        if (nc::ImageTextButton(k_settings_window, icon_texture(g_settings_icon), {16.f, 16.f}, {160.f, 32.f}))
-            nc::OpenWindow(k_settings_window);
-
-        place(3.f, 105.f);
-
-        if (nc::ImageTextButton(k_sensors_window, icon_texture(g_sensors_icon), {16.f, 16.f}, {160.f, 32.f}))
-            nc::OpenWindow(k_sensors_window);
-
-        ImGui::PopFont();
-
-        nc::PushToolkitFont(6);
-        place(167.f, 71.f);
-
-        if (nc::Button("Reset Windows", {96.f, 24.f}))
-            nc::ResetWindowPositions();
-
-        place(167.f, 97.f);
-
-        if (nc::Button("Unload", {96.f, 24.f}) && !g_unload_requested)
-            request_unload();
-
-        ImGui::PopFont();
-        nc::EndStartMenu();
+        ImGui::SeparatorText("Indicators");
+        ImGui::Checkbox("Health", &g_sensors.health);
+        ImGui::Checkbox("Features", &g_sensors.features);
+        ImGui::SetItemTooltip("AIM lights up while the aim key is held");
+        ImGui::Checkbox("Speed", &g_sensors.speed);
     }
 
     void draw_menu()
     {
-        if (!g_desktop_ready)
+        bool reset = false;
+        if (ImGui::BeginMainMenuBar())
         {
-            g_desktop_ready = true;
-            nc::OpenWindow(k_settings_window);
+            ImGui::MenuItem(k_settings_window, nullptr, &g_settings_open);
+            ImGui::MenuItem(k_sensors_window, nullptr, &g_sensors_open);
+            reset = ImGui::MenuItem("Reset windows");
+            if (ImGui::MenuItem("Unload") && !g_unload_requested)
+                request_unload();
+            ImGui::TextDisabled("%zu zeds", g_aim_zeds.size());
+            ImGui::EndMainMenuBar();
         }
 
-        nc::BeginDesktop();
-        draw_start_menu();
-        nc::TaskBar(icon_texture(g_start_icon));
-
-        if (nc::BeginDesktopWindow(k_settings_window, {340.f, 400.f}, 0, {20.f, 170.f}) && nc::BeginTabBar("##tabs"))
+        if (reset)
         {
-            if (nc::BeginTabItem("Aim-Bot"))
-            {
-                draw_aim_tab();
-                nc::EndTabItem();
-            }
-
-            if (nc::BeginTabItem("ESP"))
-            {
-                draw_esp_tab();
-                nc::EndTabItem();
-            }
-
-            nc::EndTabBar();
+            g_settings_open = g_sensors_open = true;
+            g_sensor_center.reset();
         }
 
-        nc::EndDesktopWindow();
+        const auto condition = reset ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+        if (g_settings_open)
+        {
+            ImGui::SetNextWindowPos({20.f, 50.f}, condition);
+            ImGui::SetNextWindowSize({410.f, 530.f}, condition);
+            if (ImGui::Begin(k_settings_window, &g_settings_open) && ImGui::BeginTabBar("##tabs"))
+            {
+                if (ImGui::BeginTabItem("Aim-Bot"))
+                {
+                    draw_aim_tab();
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("ESP"))
+                {
+                    draw_esp_tab();
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
+            }
+            ImGui::End();
+        }
 
-        if (nc::BeginDesktopWindow(k_sensors_window, {300.f, 300.f}, 0, {380.f, 170.f}))
-            draw_sensors_settings();
-
-        nc::EndDesktopWindow();
-        nc::ShowColorPickers();
-        nc::EndDesktop();
+        if (g_sensors_open)
+        {
+            ImGui::SetNextWindowPos({450.f, 50.f}, condition);
+            ImGui::SetNextWindowSize({320.f, 300.f}, condition);
+            if (ImGui::Begin(k_sensors_window, &g_sensors_open))
+                draw_sensors_settings();
+            ImGui::End();
+        }
     }
 
-    // The crit gauge's states are its colours: red, orange or green by how much health is left. Crits stays -1, which
-    // leaves out the readout that would call the health crits.
-    void read_player_health(nc::SensorsData& data)
+    [[nodiscard]]
+    std::optional<float> read_player_health()
     {
         const auto pawn_class = kf1::read_ptr(g_player.pawn, kf1::k_object_class_offset);
 
@@ -1283,79 +1171,125 @@ namespace
         }
 
         if (!g_pawn_layout.health.health.has_value())
-            return;
+            return std::nullopt;
 
         const auto health = kf1::read<std::int32_t>(kf1::shift_address(g_player.pawn, *g_pawn_layout.health.health));
         const auto health_max = kf1_overlay::read_health_max(g_player.pawn, g_pawn_layout.health).value_or(100);
-        const auto level = static_cast<float>(health) / static_cast<float>(health_max);
-
-        data.Crit.State = level < .3f   ? nc::SensorsCritState::NotReady
-                          : level < .6f ? nc::SensorsCritState::BanRisk
-                                        : nc::SensorsCritState::Ready;
-        data.Crit.Bucket = level;
-        data.Crit.Cost = -1.f;
+        return static_cast<float>(health) / static_cast<float>(health_max);
     }
 
-    // The sensors work in Source's right handed axes and Unreal's are left handed, so the world goes in mirrored: Y and
-    // the yaw change sign, which puts everything back on the side of the player it is on
+    void draw_sensor_radar(const kf1::CameraState& state, const std::vector<kf1_overlay::LiveZed>& zeds,
+                           const float radius, const float speed)
+    {
+        const auto origin = ImGui::GetCursorScreenPos();
+        const ImVec2 center{origin.x + radius, origin.y + radius};
+        const ImVec2 corner{origin.x + 2.f * radius, origin.y + 2.f * radius};
+        auto* canvas = ImGui::GetWindowDrawList();
+        const auto background = ImGui::GetColorU32(ImGuiCol_WindowBg);
+        const auto border = ImGui::GetColorU32(ImGuiCol_Border);
+        const bool round = g_sensors.style == 1;
+        if (round)
+        {
+            canvas->AddCircleFilled(center, radius, background);
+            canvas->AddCircle(center, radius, border);
+        }
+        else
+        {
+            canvas->AddRectFilled(origin, corner, background);
+            canvas->AddRect(origin, corner, border);
+        }
+        canvas->AddLine({center.x, origin.y}, {center.x, corner.y}, border);
+        canvas->AddLine({origin.x, center.y}, {corner.x, center.y}, border);
+        canvas->AddTriangleFilled({center.x, center.y - 6.f}, {center.x - 4.f, center.y + 4.f},
+                                  {center.x + 4.f, center.y + 4.f}, ImGui::GetColorU32(ImGuiCol_Text));
+
+        const float scale = g_sensors.zoom * (g_sensors.dynamic_scaling ? std::clamp(speed / radius, 1.f, 10.f) : 1.f);
+        const auto cosine = state.angles.yaw.cos();
+        const auto sine = state.angles.yaw.sin();
+        const auto draw_blips = [&](const std::vector<kf1_overlay::LiveZed>& actors, const ImVec4& color)
+        {
+            const auto outline = ImGui::ColorConvertFloat4ToU32(color);
+            const auto fill = (outline & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90);
+            for (const auto& actor : actors)
+            {
+                const auto delta = actor.position - state.position;
+                const float x = static_cast<float>(delta.y * cosine - delta.x * sine) / scale;
+                const float y = -static_cast<float>(delta.x * cosine + delta.y * sine) / scale;
+                const auto distance = round ? std::hypot(x, y) : std::max(std::abs(x), std::abs(y));
+                const auto factor = distance > radius - 4.f ? (radius - 4.f) / distance : 1.f;
+                const ImVec2 point{center.x + x * factor, center.y + y * factor};
+                canvas->AddCircleFilled(point, 3.f, fill);
+                canvas->AddCircle(point, 3.f, outline);
+            }
+        };
+        draw_blips(zeds, g_esp.color);
+        if (g_esp.allies)
+            draw_blips(g_allies, g_esp.ally_color);
+
+        ImGui::Dummy({radius * 2.f, radius * 2.f});
+    }
+
+    void draw_sensor_panel(const kf1::CameraState& state, const std::vector<kf1_overlay::LiveZed>& zeds,
+                           const std::optional<float> health, const float speed, const bool active)
+    {
+        static constexpr std::array radii{96.f, 128.f, 192.f};
+        const auto radius = radii[g_sensors.size];
+        const auto padding = ImGui::GetStyle().WindowPadding;
+        const auto display = ImGui::GetIO().DisplaySize;
+        const auto center = g_sensor_center.value_or(
+                ImVec2{display.x - k_sensors_corner_offset.x, std::max(k_sensors_corner_offset.y, radius + 30.f)});
+        ImGui::SetNextWindowPos({center.x - radius - padding.x, center.y - radius - padding.y},
+                                g_sensor_center ? ImGuiCond_Once : ImGuiCond_Always);
+        const auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground
+                           | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing
+                           | (g_menu_open ? 0 : ImGuiWindowFlags_NoInputs);
+        if (ImGui::Begin("##sensor_panel", nullptr, flags))
+        {
+            const auto origin = ImGui::GetCursorScreenPos();
+            g_sensor_center = {origin.x + radius, origin.y + radius};
+            draw_sensor_radar(state, zeds, radius, speed);
+
+            if (g_sensors.health && health)
+            {
+                const auto color = *health < .3f   ? IM_COL32(225, 65, 65, 255)
+                                   : *health < .6f ? IM_COL32(240, 160, 40, 255)
+                                                   : IM_COL32(80, 200, 100, 255);
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
+                ImGui::ProgressBar(*health, {radius * 2.f, 0.f});
+                ImGui::PopStyleColor();
+            }
+            if (g_sensors.features)
+            {
+                ImGui::TextColored(ImGui::GetStyleColorVec4(active ? ImGuiCol_Text : ImGuiCol_TextDisabled), "AIM");
+                if (g_sensors.speed)
+                    ImGui::SameLine();
+            }
+            if (g_sensors.speed)
+                ImGui::Text("Speed %.0f", speed);
+        }
+        ImGui::End();
+    }
+
     void draw_sensors(const std::vector<kf1_overlay::LiveZed>& zeds)
     {
-        if (!g_sensors_enabled)
+        if (!g_sensors.enabled || !g_player.valid())
             return;
 
-        nc::SensorsData data;
-        std::vector<nc::SensorsBlip> blips;
-
-        if (g_aim.enabled && (GetAsyncKeyState(k_aim_keys[g_aim.key].code) & 0x8000))
-            data.Features = nc::SensorsFeature_AimBot;
-
-        if (g_player.valid())
-        {
-            const auto state = kf1::read_camera(g_player);
-            const auto add_blips = [&blips](const std::vector<kf1_overlay::LiveZed>& actors, const ImVec4& color)
-            {
-                const auto outline = ImGui::ColorConvertFloat4ToU32(color);
-
-                for (const auto& actor : actors)
-                {
-                    nc::SensorsBlip blip;
-                    blip.x = static_cast<float>(actor.position.x);
-                    blip.y = static_cast<float>(-actor.position.y);
-                    blip.Outline = outline;
-                    blip.Fill = (outline & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90);
-                    blips.push_back(blip);
-                }
-            };
-
-            data.HasLocalPlayer = true;
-            data.LocalPlayerDead = !g_player.pawn;
-            data.Eye = {static_cast<float>(state.position.x), static_cast<float>(-state.position.y)};
-            data.Pitch = static_cast<float>(state.angles.pitch.as_degrees());
-            data.Yaw = static_cast<float>(-state.angles.yaw.as_degrees());
-
-            add_blips(zeds, g_esp.color);
-
-            if (g_esp.allies)
-                add_blips(g_allies, g_esp.ally_color);
-
-            data.Blips = blips.data();
-            data.BlipCount = static_cast<int>(blips.size());
-        }
-
+        std::optional<float> health;
+        float speed = 0.f;
         if (g_player.pawn)
         {
-            read_player_health(data);
-
+            health = read_player_health();
             if (g_pawn_layout.velocity.has_value())
             {
                 const auto velocity =
                         kf1::read<std::array<float, 3>>(kf1::shift_address(g_player.pawn, *g_pawn_layout.velocity));
-
-                data.Velocity = {velocity[0], -velocity[1]};
+                speed = std::hypot(velocity[0], velocity[1]);
             }
         }
 
-        nc::Sensors(g_sensors_config, data, g_menu_open);
+        const bool active = g_aim.enabled && (GetAsyncKeyState(k_aim_keys[g_aim.key].code) & 0x8000);
+        draw_sensor_panel(kf1::read_camera(g_player), zeds, health, speed, active);
     }
 
     void draw_frame(const kf1_overlay::WindowRect& rect)
@@ -2043,8 +1977,7 @@ namespace
         }
     }
 
-    // A Reset needs every D3DPOOL_DEFAULT resource gone, and ImGui does not bring a user texture back on its own, the
-    // menu's icons among them. So ImGui starts over, the next Present sets it up again.
+    // Release default-pool resources before Reset. The next Present recreates the ImGui context.
     void on_reset(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*)
     {
         if (g_imgui_ready)
@@ -2117,7 +2050,6 @@ BOOL WINAPI DllMain(const HINSTANCE h_instance, const DWORD reason, const LPVOID
                 g_ally_weapon_glow.release();
                 ImGui_ImplDX9_Shutdown();
                 ImGui_ImplWin32_Shutdown();
-                free_icons();
                 ImGui::DestroyContext();
             }
         }

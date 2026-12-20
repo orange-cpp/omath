@@ -81,12 +81,6 @@ namespace kf1_overlay
         float radar_range = 3000.f;
         bool origin_marker = true;
         bool status_panel = true;
-        // What the labels are written in, the current ImGui font when null. It belongs to the ImGui context. A font set
-        // here is nullcore's, whose glyphs bring their own black outline.
-        ImFont* font = nullptr;
-        // The line height font is drawn at: the 14 px cell of nullcore's ESP font (UIFONT_SMALL1) and 1 px of outline on
-        // either side
-        float font_size = 16.f;
     };
 
     struct WindowRect final
@@ -631,7 +625,7 @@ namespace kf1_overlay
         const Color white{1.f, 1.f, 1.f, 1.f};
         const Color black{0.f, 0.f, 0.f, 1.f};
         const Color bar_background{.1f, .1f, .1f, .8f};
-        const auto outlined = settings.font ? Outlined::Off : Outlined::On;
+        constexpr auto outlined = Outlined::On;
 
         // Label texts are not owned by the widgets, they have to outlive the contents() call below
         const auto health_text = health.has_value() ? std::format("{} HP", *health) : std::string{};
@@ -728,9 +722,6 @@ namespace kf1_overlay
             if (settings.radar)
                 draw_radar_background(rect, settings.radar_range);
 
-            if (settings.font)
-                ImGui::PushFont(settings.font, settings.font_size);
-
             constexpr omath::Vector3 world_origin{0., 0., 0.};
             const auto origin_screen = camera.world_to_screen(world_origin);
 
@@ -770,9 +761,6 @@ namespace kf1_overlay
                 if (distance <= settings.max_distance && ally.bounds.has_value())
                     draw_actor_box(camera, ally, *ally.bounds, distance, settings.ally_color, settings);
             }
-
-            if (settings.font)
-                ImGui::PopFont();
 
             if (settings.status_panel)
                 draw_status(
