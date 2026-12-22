@@ -2,6 +2,18 @@
 
 `omath::glow` ports the Classic effect and all 37 styles from tinyglow. Your renderer supplies a silhouette mask and a scene target. The backend runs two blurs and blends the effect into the scene.
 
+## Interactive preview
+
+Run `example_glow` to inspect Classic and all 37 styles on a trefoil knot, torus or star. The preview needs desktop OpenGL 4.3. On Windows, use an x64 Visual Studio developer shell with `VCPKG_ROOT` set.
+
+```sh
+cmake --preset windows-release-vcpkg -DOMATH_GLOW_OPENGL=ON
+cmake --build cmake-build/build/windows-release-vcpkg --target example_glow
+./out/Release/example_glow.exe
+```
+
+For other desktop builds, enable `OMATH_BUILD_EXAMPLES`, `OMATH_IMGUI_INTEGRATION` and `OMATH_GLOW_OPENGL`. Use the left and right arrows to switch styles. Space pauses both the animation and automatic rotation. Drag to rotate and scroll to zoom. Toggle **Enabled** to compare the same view without glow.
+
 ## Build
 
 The portable pass data and embedded shaders are available through `<omath/glow/glow.hpp>` and `<omath/glow/shaders.hpp>`. Link `omath::omath` and enable the backends you use. Each option defaults to off.

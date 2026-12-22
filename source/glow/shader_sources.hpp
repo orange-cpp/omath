@@ -286,41 +286,75 @@ float openness(float2 uv, float r)
     return open / 8.0;
 }
 
-// Flames rising off the silhouette.  The glow is sampled below the pixel at 6 heights, each bent sideways by a
-// turbulence field that scrolls upwards, so the outline is dragged up into licking tongues; a second, faster noise cuts
-// the result into separate flames.  0 .. ~1.5 (the heat).  `reach` is a fraction of the screen height (times Size).
-float flames(float2 uv, float g, float speed, float reach)
+// Smooth value noise. Hash all four corners together to keep several octaves affordable on ps_3_0.
+float flame_noise(float2 p)
 {
-    reach *= SIZE;
-    float probe = max(max(glow_at(uv + float2(0.0, reach * 0.5)), glow_at(uv + float2(0.0, reach))),
-                      max(glow_at(uv + float2(0.02, reach * 0.6)), glow_at(uv + float2(-0.02, reach * 0.6))));
-    STYLE_BRANCH if (max(g, probe) < 0.003)
-        return 0.0;
-    float2 p = square(uv) * 7.0 / SIZE;
-    float t = TIME * speed;
-    float bend = fbm(p + float2(0.0, t * 1.6)) - 0.5;
-    float lift = 0.0;
-    STYLE_UNROLL for (int i = 1; i <= 6; i++)
-    {
-        float k = float(i) / 6.0;
-        lift = max(lift, glow_at(uv + float2(bend * 0.035 * SIZE * k, reach * k)) * (1.0 - k * 0.8));
-    }
-    float body = max(g, lift);
-    float tongues = fbm(p * float2(1.6, 0.9) + float2(0.0, t * 3.2));
-    return saturate((body * 1.5 + tongues - 0.95) * 2.4) * (0.4 + body);
+    float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float4 cell = frac(float4(i, i + 1.0) * float4(0.1031, 0.11369, 0.1031, 0.11369));
+    float4 x = cell.xzxz;
+    float4 y = cell.yyww;
+    float4 h = (x + 19.19) * (y + 3.17) + x * x;
+    float4 v = frac(h * (h + 0.53));
+    float2 row = lerp(v.xz, v.yw, f.x);
+    return lerp(row.x, row.y, f.y);
 }
 
-// Sparks flying up out of a fire: a grid scrolling upwards (with a sway), one hashed point per cell, one cell in six
-// lit, twinkling.  `area` says where they may appear (0 .. 1).
+// X is local heat, Y the soft envelope, Z the drifting turbulence.
+float3 flames(float2 uv, float g, float speed, float reach)
+{
+    float t = TIME * speed;
+    float2 p = square(uv) / SIZE;
+    float2 rising = p + float2(0, t * 0.32);
+    float gust = flame_noise(rising * float2(9, 7) - float2(0, t * 1.15)) - 0.5;
+    float curl = flame_noise(rising * float2(19, 13) + float2(gust, t * 0.6)) - 0.5;
+    float eddy = flame_noise(rising * float2(39, 28) + float2(curl, gust - t * 1.3)) - 0.5;
+    float bend = gust * 0.072 + curl * 0.035 + eddy * 0.014;
+
+    // Integrate the blurred silhouette below each pixel. Closer fuel contributes more heat.
+    // Offset the taps with the flow to break up parallel bands at long reaches.
+    float2 unit = float2(TEXEL.x / TEXEL.y, 1.0) * SIZE;
+    float2 drift = float2(bend, reach) * unit;
+    float fuel = 0.0;
+    STYLE_UNROLL for (int i = 0; i < 24; ++i)
+    {
+        float k = (float(i) + 0.5 + eddy) / 24.0;
+        fuel += glow_at(uv + drift * k) * (1.55 - 1.1 * k);
+    }
+    fuel *= 1.0 / 24.0;
+    // Short, wind-blown flares cling to the sides where there is little fuel directly below.
+    float2 flicker = float2(bend * 0.38, 0.009 + 0.018 * eddy) * unit;
+    float fringe = 0.6 * glow_at(uv + flicker) + 0.4 * glow_at(uv + flicker * 1.75);
+    float envelope = max(max(g, fuel), fringe * 0.72);
+    STYLE_BRANCH if (envelope < 0.002)
+        return float3(0, 0, 0);
+
+    // Advect tall cells upwards, folding smaller ripples into their edges.
+    float2 q = rising + float2(bend, curl * 0.027 + eddy * 0.014);
+    float plume = flame_noise(q * float2(27, 8) - float2(0, t * 0.48));
+    float ripple = flame_noise(q * float2(53, 24) + float2(plume * 2.2, t * 0.65));
+    float fine = flame_noise(q * float2(125, 56) + float2(ripple * 1.4, -t));
+    float detail = flame_noise(q * float2(210, 115) + float2(fine, t * 2.2));
+    float n = plume * 0.49 + ripple * 0.26 + fine * 0.17 + detail * 0.08;
+    float h = (fuel * 0.96 + (n - 0.5) * 2.15 - 0.43) * 1.38;
+    h *= smoothstep(0.0, 0.22, fuel);
+    float rim = g * (0.13 + n * 0.38) + fringe * (0.08 + n * 0.58);
+    return float3(max(h + g * 0.32, rim), envelope, n);
+}
+
+// Each rising cell carries a short spark. Its path, brightness and size vary independently.
 float embers(float2 uv, float area)
 {
-    float2 grid = square(uv) * 55.0 / SIZE + float2(0.0, TIME * 7.0);
-    grid.x += sin(grid.y * 0.3 + TIME * 1.3) * 0.7;
-    float2 cell = floor(grid);
-    float2 at = float2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5;
-    float spark = 1.0 - smoothstep(0.03, 0.13, length(frac(grid) - 0.5 - at * 0.6));
-    float lit = step(0.83, hash(cell)) * (0.6 + 0.4 * sin(TIME * 20.0 + hash(cell + 1.9) * 50.0));
-    return spark * lit * area;
+    float2 p = square(uv) * float2(43, 26) / SIZE;
+    p.y += TIME * 7.0;
+    p.x += sin(p.y * 0.6 - TIME * 2.0) * 0.36;
+    float2 cell = floor(p);
+    float seed = hash(cell);
+    float2 d = frac(p) - 0.5 - (float2(frac(seed * 13.0), frac(seed * 71.0)) - 0.5) * 0.62;
+    d.x += d.y * 0.44 * cos(p.y * 0.6 - TIME * 2.0);
+    float spark = 1.0 - smoothstep(0.0, 0.06 + 0.11 * frac(seed * 17.0), length(d * float2(1.95, 1.0)));
+    return area * spark * smoothstep(0.66, 0.92, seed) * (0.7 + 0.3 * sin(TIME * 12.0 + seed * 31.0));
 }
 
 // Smoke above a fire: a domain-warped noise that drifts up, fed by the glow below the pixel.  0 .. 1 (the density).
@@ -493,11 +527,16 @@ float4 style(float2 uv, float g)
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float h = flames(uv, g, 1.0, 0.07);
-    float near = max(glow_at(uv + float2(0.0, 0.07 * SIZE)), glow_at(uv + float2(0.0, 0.12 * SIZE)));
-    float spark = embers(uv, saturate(near * 2.0) * (1.0 - saturate(h)));
-    float s = smoke(uv, g, 0.09) * (1.0 - saturate(h * 2.0));
-    return float4(heat(h) * 1.3 + tint(0.4) * spark * 1.6 + 0.03 * s, s * 0.5);
+    float3 f = flames(uv, g, 1.0, 0.20);
+    float h = f.x;
+    float spark = embers(uv, saturate(f.y * 7.0) * (1.0 - saturate(h * 2.0)));
+    float3 fire = float3(1.0, 0.115, 0.003) * smoothstep(0.0, 0.22, h)
+                + float3(0.18, 0.56, 0.016) * smoothstep(0.12, 0.64, h)
+                + float3(0.0, 0.32, 0.38) * smoothstep(0.4, 0.93, h)
+                + tint(0.6) * 0.56 * smoothstep(0.70, 1.28, h);
+    float3 bloom = float3(0.48, 0.072, 0.006) * f.y * (0.35 + f.z);
+    float opacity = smoothstep(0.0, 0.4, h) * 0.82;
+    return float4(fire + bloom + float3(1.8, 0.86, 0.18) * spark, opacity);
 })shader",
                                 // shimmer
                                 R"shader(
@@ -571,20 +610,23 @@ float4 style(float2 uv, float g)
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float h = flames(uv, g, 1.0, 0.07);
-    float near = max(glow_at(uv + float2(0.0, 0.07 * SIZE)), glow_at(uv + float2(0.0, 0.12 * SIZE)));
-    float spark = embers(uv, saturate(near * 2.0) * (1.0 - saturate(h)));
-    float3 o = c0.rgb * saturate(h * 2.2) * 1.2 + float3(1, 1, 1) * saturate(h * 2.2 - 1.2) * 0.7;
-    return float4(o + lerp(c0.rgb, float3(1, 1, 1), 0.4) * spark * 1.5, 0);
+    float3 f = flames(uv, g, 1.0, 0.20);
+    float spark = embers(uv, saturate(f.y * 6.0) * (1.0 - saturate(f.x * 2.0)));
+    float3 fire = hue_turn(-0.06) * (0.29 * f.y + 0.48 * smoothstep(0.0, 0.25, f.x))
+                + c0.rgb * 0.65 * smoothstep(0.12, 0.55, f.x)
+                + tint(0.8) * 0.86 * smoothstep(0.56, 1.24, f.x);
+    return float4(fire + tint(0.4) * spark * 1.5, 0.7 * smoothstep(0.0, 0.4, f.x));
 })shader",
                                 // ghost_fire
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float h = flames(uv, g, 0.55, 0.1);
-    float3 o = c0.rgb * 0.7 * saturate(h * 2.4) + tint(0.5) * 0.35 * saturate(h * 2.4 - 0.8)
-             + 0.3 * saturate(h * 2.4 - 1.6);
-    return float4(o * 1.2, 0);
+    float3 f = flames(uv, g, 0.50, 0.24);
+    float veil = smoothstep(0.0, 0.18, f.x) * (1.0 - smoothstep(0.18, 0.44, f.x));
+    float3 ghost = hue_turn(0.13) * f.y * (0.18 + 0.69 * f.z)
+                 + c0.rgb * (0.50 * veil + 0.42 * smoothstep(0.1, 0.66, f.x))
+                 + tint(0.64) * 0.89 * smoothstep(0.42, 1.14, f.x);
+    return float4(ghost, 0.24 * saturate(f.x + veil));
 })shader",
                                 // storm
                                 R"shader(
