@@ -184,7 +184,10 @@ namespace omath::glow
 
         [[nodiscard]] StyledPasses passes(Extent output, std::chrono::duration<double> elapsed) const noexcept
         {
-            const auto blur = glow.passes(output);
+            auto blur = glow.passes(output);
+            // Fire uses the vertical pass's spare channels to locate the silhouette.
+            if (style == GlowStyle::FIRE || style == GlowStyle::COLORED_FLAME || style == GlowStyle::GHOST_FIRE)
+                blur.vertical[3] = 1.f;
             const auto extent = blur.mask_extent;
             const double seconds = std::fmod(elapsed.count(), 3600.0) * std::clamp(speed, 0.1f, 4.f);
             const float time = static_cast<float>(std::fmod(seconds, 3600.0));

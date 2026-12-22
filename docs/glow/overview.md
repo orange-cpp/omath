@@ -61,6 +61,8 @@ Use a single-sample, linear RGBA8 mask with coverage in red. Keep the scene sepa
 
 A supplied scene stencil admits nonzero pixels. Leave it out to allow the halo over the silhouette. Rim Light, Comic, Energy Shield, X-Ray and Burn always draw inside. Iterate `all_styles` and call `name(style)` and `draws_inside(style)` to build a selector.
 
+Fire, Colored Flame and Ghost Fire follow nearby silhouette coverage. Use the same elapsed time when comparing a moving mask across frames to freeze the animation. Nearby silhouettes can influence each other's flames when they share a mask.
+
 Classic uses an 8-bit sRGB color, thickness from 0 to 100 and intensity from 0.1 to 3. Styled effects add speed from 0.1 to 4 and size from 0.25 to 4. The pass builders clamp the controls. Invalid dimensions and unsupported target formats throw `std::invalid_argument`. Native failures throw `std::system_error` or `std::runtime_error`.
 
 ## Backend details
@@ -75,5 +77,7 @@ Rebind the renderer's pipeline after Direct3D 10–12 or OpenGL draws, including
 ## Custom renderers
 
 Implement `draw(mask, target, const ClassicPasses&)` and `draw(mask, target, const StyledPasses&)`, or accept `const DrawPasses&` for both. The `render` methods forward the backend's return value. Use `shaders::classic(api)` and `shaders::styled(api, style)` for shader source, profile and entry point.
+
+Upload all four blur constants unchanged. For the fire styles, `vertical[3]` tells the vertical blur shader to store silhouette information in the green and blue channels alongside red coverage.
 
 Run both blur passes into separate linear RGBA8 targets with clamped bilinear sampling. Classic samples the vertical result as sRGB. Styled composites sample linear blur at slot 0 and the mask at slot 1. Upload one or four composite vectors at `b0`, Direct3D 9 registers starting at `c0`, or OpenGL's `parameters` uniform. Blend with additive `ONE` and `ONE_MINUS_SRC_ALPHA`, disabling depth writes and tests. On OpenGL, render styles to an output-sized RGBA32F texture without blending or stencil, then use `shaders::opengl_style_resolve()` with the output height in `parameters.x` for the final scene blend.

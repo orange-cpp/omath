@@ -24,6 +24,17 @@ void main()
                    + texture(input_texture, uv - delta).r) * weights[i];
     }
     color = vec4(vec3(coverage * parameters.z), 1.0);
+    // For fire, also store the local column's mass and mean vertical offset in G and B.
+    if (parameters.w > 0.0) {
+        vec2 column = vec2(0);
+        for (int i = 0; i < 48; ++i) {
+            float t = (float(i) + 0.5) / 48.0;
+            float y = uv.y - (0.84 * t - 0.28);
+            float w = textureLod(input_texture, vec2(uv.x, y), 0.0).r * step(0.0, y) * step(y, 1.0);
+            column += vec2(1.0, t) * (w * t * (1.0 - t));
+        }
+        color.gb = vec2(column.x / 8.0, column.y / max(column.x, 0.001));
+    }
 }
 )shader";
 
@@ -96,7 +107,19 @@ float4 BLUR_ENTRY(PIXEL_INPUT) : PIXEL_OUTPUT
         float2 delta = parameters.xy * offsets[i];
         coverage += (SAMPLE_BLUR(uv + delta) + SAMPLE_BLUR(uv - delta)) * weights[i];
     }
-    return float4((coverage * parameters.z).xxx, 1);
+    float4 color = float4((coverage * parameters.z).xxx, 1);
+    // For fire, also store the local column's mass and mean vertical offset in G and B.
+    [branch] if (parameters.w > 0.0) {
+        float2 column = float2(0, 0);
+        [loop] for (int i = 0; i < 48; ++i) {
+            float t = (float(i) + 0.5) / 48.0;
+            float y = uv.y + (0.84 * t - 0.28);
+            float w = SAMPLE_COMPOSITE(float2(uv.x, y)) * step(0.0, y) * step(y, 1.0);
+            column += float2(1.0, t) * (w * t * (1.0 - t));
+        }
+        color.gb = float2(column.x / 8.0, column.y / max(column.x, 0.001));
+    }
+    return color;
 }
 
 float4 COMPOSITE_ENTRY(PIXEL_INPUT) : PIXEL_OUTPUT
@@ -301,11 +324,35 @@ float flame_noise(float2 p)
     return lerp(row.x, row.y, f.y);
 }
 
+// Finish the weighted centroid across columns. Narrow the window for small silhouettes
+// so neighbours have less influence. Only noise uses this origin. Mask reads stay in UV space.
+float2 flame_position(float2 uv)
+{
+    float aspect = TEXEL.x / TEXEL.y;
+    float2 dx = float2(0.048 * aspect, 0);
+    float mass = max(SAMPLE_FIELD(uv).x, max(SAMPLE_FIELD(uv + dx).x, SAMPLE_FIELD(uv - dx).x));
+    STYLE_BRANCH if (mass == 0.0)
+        return float2(0, 0);
+
+    float radius = lerp(0.076, 0.48, smoothstep(0.16, 0.31, mass));
+    float3 moment = float3(0, 0, 0);
+    STYLE_LOOP for (int i = 0; i < 40; ++i)
+    {
+        float d = (float(i) + 0.5) / 20.0 - 1.0;
+        // Interleave eight substeps of the vertical filter to avoid horizontal bands.
+        float jitter = (frac(float(i) * 0.375) - 0.4375) * (0.84 / 48.0);
+        float x = uv.x + radius * d * aspect;
+        float2 column = SAMPLE_FIELD(float2(x, uv.y + jitter));
+        float w = column.x * (1.0 - d * d) * step(0.0, x) * step(x, 1.0);
+        moment += float3(radius * d, column.y * 0.84 - 0.28 + jitter, 1.0) * w;
+    }
+    return -moment.xy / max(moment.z, 0.1) * float2(1.4, 1.3) / SIZE;
+}
+
 // X is local heat, Y the soft envelope, Z the drifting turbulence.
-float3 flames(float2 uv, float g, float speed, float reach)
+float3 flames(float2 uv, float2 p, float g, float speed, float reach)
 {
     float t = TIME * speed;
-    float2 p = square(uv) / SIZE;
     float2 rising = p + float2(0, t * 0.32);
     float gust = flame_noise(rising * float2(9, 7) - float2(0, t * 1.15)) - 0.5;
     float curl = flame_noise(rising * float2(19, 13) + float2(gust, t * 0.6)) - 0.5;
@@ -315,18 +362,27 @@ float3 flames(float2 uv, float g, float speed, float reach)
     // Integrate the blurred silhouette below each pixel. Closer fuel contributes more heat.
     // Offset the taps with the flow to break up parallel bands at long reaches.
     float2 unit = float2(TEXEL.x / TEXEL.y, 1.0) * SIZE;
-    float2 drift = float2(bend, reach) * unit;
+    float2 drift = float2(bend, reach) * unit * 1.2;
     float fuel = 0.0;
-    STYLE_UNROLL for (int i = 0; i < 24; ++i)
+    float coverage = 0.0;
+    STYLE_LOOP for (int i = 0; i < 24; ++i)
     {
         float k = (float(i) + 0.5 + eddy) / 24.0;
-        fuel += glow_at(uv + drift * k) * (1.55 - 1.1 * k);
+        // Ignore missing taps instead of changing their spacing near the bottom of the frame.
+        float2 tap = uv + drift * k;
+        float sample_heat = glow_at(tap) * step(tap.y, 1.0);
+        fuel += sample_heat * (1.88 - 1.76 * k);
+        coverage += sample_heat;
     }
     fuel *= 1.0 / 24.0;
-    // Short, wind-blown flares cling to the sides where there is little fuel directly below.
-    float2 flicker = float2(bend * 0.38, 0.009 + 0.018 * eddy) * unit;
-    float fringe = 0.6 * glow_at(uv + flicker) + 0.4 * glow_at(uv + flicker * 1.75);
-    float envelope = max(max(g, fuel), fringe * 0.72);
+    // Thin silhouettes only feed the short flares. Fade in the plume as more of the ray is covered.
+    float plume_weight = smoothstep(0.44, 0.70, coverage / 24.0);
+
+    // Limit local flicker to about 24 mask pixels even on tall displays.
+    float2 flicker = float2(bend * 0.36, 0.014 + 0.020 * eddy) * min(unit, TEXEL * 600.0);
+    float fringe = 0.45 * glow_at(uv + flicker * 0.6) + 0.35 * glow_at(uv + flicker * 1.15)
+                 + 0.20 * glow_at(uv + flicker * 1.7);
+    float envelope = max(max(g, fuel * plume_weight), fringe * 0.72);
     STYLE_BRANCH if (envelope < 0.002)
         return float3(0, 0, 0);
 
@@ -338,15 +394,16 @@ float3 flames(float2 uv, float g, float speed, float reach)
     float detail = flame_noise(q * float2(210, 115) + float2(fine, t * 2.2));
     float n = plume * 0.49 + ripple * 0.26 + fine * 0.17 + detail * 0.08;
     float h = (fuel * 0.96 + (n - 0.5) * 2.15 - 0.43) * 1.38;
-    h *= smoothstep(0.0, 0.22, fuel);
+    h *= plume_weight;
     float rim = g * (0.13 + n * 0.38) + fringe * (0.08 + n * 0.58);
+    rim += fringe * (1.0 - plume_weight) * (ripple * 0.48 + fine * 0.45);
     return float3(max(h + g * 0.32, rim), envelope, n);
 }
 
 // Each rising cell carries a short spark. Its path, brightness and size vary independently.
-float embers(float2 uv, float area)
+float embers(float2 pos, float area)
 {
-    float2 p = square(uv) * float2(43, 26) / SIZE;
+    float2 p = pos * float2(43, 26);
     p.y += TIME * 7.0;
     p.x += sin(p.y * 0.6 - TIME * 2.0) * 0.36;
     float2 cell = floor(p);
@@ -378,8 +435,10 @@ float4 c2 : register(c2);
 float4 c3 : register(c3);
 
 #define SAMPLE_GLOW(p) tex2Dlod(s0, float4(p, 0, 0)).r
+#define SAMPLE_FIELD(p) tex2Dlod(s0, float4(p, 0, 0)).gb
 #define SAMPLE_BODY(p) tex2Dlod(s1, float4(p, 0, 0)).r
 #define STYLE_BRANCH [branch]
+#define STYLE_LOOP [loop]
 #define STYLE_UNROLL [unroll]
 )shader";
 
@@ -402,8 +461,10 @@ cbuffer StyleConstants : register(b0) {
 };
 
 #define SAMPLE_GLOW(p) blurred.SampleLevel(linear_clamp, p, 0).r
+#define SAMPLE_FIELD(p) blurred.SampleLevel(linear_clamp, p, 0).gb
 #define SAMPLE_BODY(p) silhouette.SampleLevel(linear_clamp, p, 0).r
 #define STYLE_BRANCH [branch]
+#define STYLE_LOOP [loop]
 #define STYLE_UNROLL [unroll]
 #define STYLE_RANGE_REDUCE
 #define STYLE_MAD mad
@@ -427,6 +488,7 @@ uniform vec4 parameters[4];
 #define frac fract
 #define lerp mix
 #define STYLE_BRANCH
+#define STYLE_LOOP
 #define STYLE_UNROLL
 #define STYLE_RANGE_REDUCE
 #define STYLE_MAD fma
@@ -434,6 +496,7 @@ uniform vec4 parameters[4];
 // Style coordinates follow Direct3D's upper-left origin.
 vec2 texture_uv(vec2 p) { return vec2(p.x, 1.0 - p.y); }
 #define SAMPLE_GLOW(p) textureLod(blurred, texture_uv(p), 0.0).r
+#define SAMPLE_FIELD(p) textureLod(blurred, texture_uv(p), 0.0).gb
 #define SAMPLE_BODY(p) textureLod(silhouette, texture_uv(p), 0.0).r
 
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
@@ -527,9 +590,10 @@ float4 style(float2 uv, float g)
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float3 f = flames(uv, g, 1.0, 0.20);
+    float2 pos = flame_position(uv);
+    float3 f = flames(uv, pos, g, 1.0, 0.20);
     float h = f.x;
-    float spark = embers(uv, saturate(f.y * 7.0) * (1.0 - saturate(h * 2.0)));
+    float spark = embers(pos, saturate(f.y * 7.0) * (1.0 - saturate(h * 2.0)));
     float3 fire = float3(1.0, 0.115, 0.003) * smoothstep(0.0, 0.22, h)
                 + float3(0.18, 0.56, 0.016) * smoothstep(0.12, 0.64, h)
                 + float3(0.0, 0.32, 0.38) * smoothstep(0.4, 0.93, h)
@@ -610,8 +674,9 @@ float4 style(float2 uv, float g)
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float3 f = flames(uv, g, 1.0, 0.20);
-    float spark = embers(uv, saturate(f.y * 6.0) * (1.0 - saturate(f.x * 2.0)));
+    float2 pos = flame_position(uv);
+    float3 f = flames(uv, pos, g, 1.0, 0.20);
+    float spark = embers(pos, saturate(f.y * 6.0) * (1.0 - saturate(f.x * 2.0)));
     float3 fire = hue_turn(-0.06) * (0.29 * f.y + 0.48 * smoothstep(0.0, 0.25, f.x))
                 + c0.rgb * 0.65 * smoothstep(0.12, 0.55, f.x)
                 + tint(0.8) * 0.86 * smoothstep(0.56, 1.24, f.x);
@@ -621,7 +686,8 @@ float4 style(float2 uv, float g)
                                 R"shader(
 float4 style(float2 uv, float g)
 {
-    float3 f = flames(uv, g, 0.50, 0.24);
+    float2 pos = flame_position(uv);
+    float3 f = flames(uv, pos, g, 0.50, 0.24);
     float veil = smoothstep(0.0, 0.18, f.x) * (1.0 - smoothstep(0.18, 0.44, f.x));
     float3 ghost = hue_turn(0.13) * f.y * (0.18 + 0.69 * f.z)
                  + c0.rgb * (0.50 * veil + 0.42 * smoothstep(0.1, 0.66, f.x))
